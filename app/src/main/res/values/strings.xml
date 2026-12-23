@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">简记账</string>
+    <string name="service_accessibility_label">简记账 · 支付界面识别</string>
+    <string name="accessibility_description">在微信、支付宝、云闪付和支持的购物应用中读取前台支付结果，自动将金额和分类写入本机账本。Android 14 及以上可对金额不完整的支付结果窗口进行本地文字识别。可在应用设置分别开启微信和支付宝自动图片识别，开启后读屏未识别出交易就会尝试识别窗口图片，可能涉及非支付页面。图片不保存，不上传，不代替你操作或付款。在简记账设置中可随时暂停。</string>
+</resources>

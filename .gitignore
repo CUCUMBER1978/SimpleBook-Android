@@ -1,0 +1,40 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+/captures
+.externalNativeBuild
+.cxx
+
+
+# Kotlin compilation caches and generated wrapper files
+.kotlin/
+gradle/wrapper/build-classes/
+*.class
+/payment-check.jar
+
+# Local credentials, signing keys and machine-specific configuration
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+key.properties
+keystore.properties
+.env
+.env.*
+
+# Local bookkeeping data and diagnostics
+*.db
+*.db-*
+*.sqlite*
+*.csv
+*.log
+*.hprof
+
+# Binary distributions belong in GitHub Releases
+*.apk
+*.aab
+*.apks
