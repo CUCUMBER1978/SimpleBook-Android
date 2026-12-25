@@ -4,15 +4,45 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- 绿色圆底 -->
     <path
-        android:fillColor="#2E7D67"
-        android:pathData="M54,54m-54,0a54,54 0,1 1,108 0a54,54 0,1 1,-108 0" />
-    <!-- 白色 ¥ 符号 -->
+        android:fillColor="#D6C9FF"
+        android:pathData="M54,4A50,50 0,1 0,54 104A50,50 0,1 0,54 4" />
     <path
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="7"
+        android:fillColor="#F7F5FF"
+        android:strokeColor="#17221D"
+        android:strokeWidth="3.5"
+        android:strokeLineJoin="round"
+        android:pathData="M28,22H80V86H28Z" />
+    <path
+        android:strokeColor="#17221D"
+        android:strokeWidth="3.5"
+        android:pathData="M28,31H80" />
+    <path
+        android:fillColor="#9AB527"
+        android:pathData="M36,25A2.5,2.5 0,1 0,36 30A2.5,2.5 0,1 0,36 25" />
+    <path
+        android:strokeColor="#A592EF"
+        android:strokeWidth="4.5"
         android:strokeLineCap="round"
-        android:fillColor="#00000000"
-        android:pathData="M39,32 L54,47 L54,74 M69,32 L54,47 M37,46 L71,46 M37,60 L71,60" />
+        android:pathData="M39,45H69" />
+    <path
+        android:strokeColor="#C4B8F8"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:pathData="M39,56H61" />
+    <path
+        android:strokeColor="#17221D"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:pathData="M39,67H55M39,76H63" />
+    <path
+        android:fillColor="#D4F553"
+        android:strokeColor="#17221D"
+        android:strokeWidth="3"
+        android:pathData="M73,61A12,12 0,1 0,73 85A12,12 0,1 0,73 61" />
+    <path
+        android:strokeColor="#17221D"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:pathData="M73,67V79M67,73H79" />
 </vector>
