@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- This app intentionally uses a full-bleed brand mark like YouTube, X, and Spotify. -->
+    <issue id="IconLauncherShape" severity="ignore" />
+</lint>
+

@@ -12,7 +12,7 @@ data class PaymentInfo(
 
 object PaymentParser {
     /** 商铺名提取规则 */
-    private val merchantLeadRegex = Regex("(?:付款给|收款方|收款商户|商家名称|商户简称|收款人|付款对象)\\s*[:：]?\\s*(.+)")
+    private val merchantLeadRegex = Regex("(?:付款给|收款方|收款商户|商家名称|商户简称|收款人|付款对象|收单机构)\\s*[:：]?\\s*(.+)")
     private val merchantSuffixRegex = Regex(".*(?:店|超市|便利店|商行|百货|广场|公司|餐厅|饭店|酒店|餐馆|小吃|茶饮|咖啡|水果|药房|药店|母婴|服饰|数码|加油站|服务站|门诊|医院|学校|食堂|营业部|支行|商城|旗舰店|专卖店)$")
     private val badMerchantRegex = Regex("支付|成功|收款|付款|金额|订单|时间|微信|支付宝|扫一扫|收付款|详情|完成|返回|关闭|优惠|红包|账单")
 
@@ -85,6 +85,10 @@ object PaymentParser {
     private const val NUM = """(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?"""
     private val money = Regex("""[¥￥]\s*[+−-]?\s*($NUM)(?![\d.,])|(?<![\d.,])($NUM)\s*元""")
     private val bare = Regex("""[+−-]?((?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2})""")
+    // 交易详情页常把支出直接显示为一行 -600.00，没有货币符号或“实付”标签。
+    // 只接受带两位小数的负数，避免把交易单号、日期等长数字当成金额。
+    private val signedAmount = Regex("""[-−]\s*((?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2})(?![\d.])""")
+    private val detailPage = Regex("交易详情|交易明细")
     private val offers = Regex("""\n\s*(?:猜你喜欢|你可能还喜欢|为你推荐|为您推荐|相关推荐|更多好货|继续逛逛|热门推荐|大家还在买|看了又看|相似商品推荐|好货推荐)""")
 
     // 部分设备把顶部昵称和状态读成乱码。下方提示只有付款方能看到。
@@ -154,6 +158,10 @@ object PaymentParser {
         .replace(Regex("""([¥￥])\s*([+−-]?)\s*(\d)"""), "$1$2$3")
         .replace(Regex("""(\d)\s+元"""), "$1元")
         .replace(Regex("""([一-龥])[ \t]+(?=[一-龥])"""), "$1")
+        // 中文支付详情截图中的窄字体容易把“交易”识别成“交品”，
+        // 把这些只出现在详情字段附近的近形字恢复，避免丢失页面类型和机构字段。
+        .replace(Regex("交品(?=详情|单号|服务)"), "交易")
+        .replace(Regex("收单[札扎礼]构"), "收单机构")
         .replace(Regex("""(支付|付款|交易|转账|收款|退款|拼单|拼团|成团|扣款)\s*\n\s*成功"""), "$1成功")
         // 部分手写字体会让 OCR 将“确”右侧的“角”重复输出。先修复词组，再判断转账方向。
         .replace(Regex("""确\s*(?:角|确)?\s*认\s*收\s*款"""), "确认收款")
@@ -297,6 +305,25 @@ object PaymentParser {
         }
         if (transferOnly(pkg) && lines.any { it == "已收款" } &&
             !Regex("收款金额|到账金额|已存入零钱").containsMatchIn(raw) && lines.none { plusValue.matches(it) }) return null
+
+        // 白底“交易详情 / 支付成功 / -600.00”类截图没有“实付金额”字段。
+        // 唯一带负号的金额可以确定为支出，返回正数金额供账本使用。
+        val detailAmount = if (detailPage.containsMatchIn(raw) &&
+            expense.containsMatchIn(raw) &&
+            !Regex("收款成功|已收钱|已到账|退款成功|退款到账").containsMatchIn(raw)
+        ) {
+            lines.flatMap { line -> signedAmount.findAll(line).map { it.groupValues[1] } }
+                .mapNotNull { it.replace(",", "").toDoubleOrNull() }
+                .filter { it > 0.0 && it < 1000000.0 }
+                .distinct().singleOrNull()
+        } else null
+        if (detailAmount != null) {
+            val merchant = extractMerchant(raw)
+            val cat = guessExpense(merchant ?: source + raw)
+            return PaymentInfo(detailAmount, 0, cat.first,
+                "${merchant ?: source} ¥${fmtAmount(detailAmount)}", source, cat.second)
+        }
+
         val groups = lines.indices.filter { group.containsMatchIn(lines[it]) }
         val states = lines.indices.filter { i ->
             val line = lines[i]
@@ -370,11 +397,22 @@ object PaymentParser {
         for (line in lines) {
             val m = merchantLeadRegex.find(line) ?: continue
             val name = m.groupValues[1].trim().take(20)
-            if (name.isNotBlank() && !badMerchantRegex.containsMatchIn(name) &&
+            val institution = line.trimStart().startsWith("收单机构")
+            if (name.isNotBlank() && (institution || !badMerchantRegex.containsMatchIn(name)) &&
                 !Regex(".*\\d{4,}.*").containsMatchIn(name)
             ) {
                 return name
             }
+        }
+        // OCR 常把“收单机构”与机构名称分成两行，向下一行取名称。
+        val leadOnly = Regex("^(?:付款给|收款方|收款商户|商家名称|商户简称|收款人|付款对象|收单机构)\\s*[:：]?$")
+        for (i in lines.indices) {
+            if (!leadOnly.matches(lines[i])) continue
+            val name = lines.getOrNull(i + 1)?.trim()?.take(20).orEmpty()
+            val institution = lines[i].startsWith("收单机构")
+            if (name.isNotBlank() && (institution || !badMerchantRegex.containsMatchIn(name)) &&
+                !Regex(".*\\d{4,}.*").containsMatchIn(name)
+            ) return name
         }
         // 2) 商铺后缀启发式
         for (line in lines) {
@@ -404,3 +442,5 @@ object PaymentParser {
         else -> "其他收入" to false
     }
 }
+
+

@@ -75,16 +75,40 @@ object LocalOcr {
     fun readPayment(bitmap: Bitmap, source: String, done: (String?) -> Unit) {
         val parser = com.simplebook.parser.PaymentParser
         read(bitmap, recycle = false) { first ->
-            val retry = !first.isNullOrBlank() && parser.parseScreen(source, first) == null &&
-                (parser.reviewAmounts(first).isNotEmpty() || parser.resultHint(source, first) ||
-                    Regex("支付|付款|转账|收款|退还|待对方").containsMatchIn(first))
-            val adjusted = try { if (retry) contrast(bitmap) else null } catch (_: Exception) { null } finally { bitmap.recycle() }
-            if (adjusted == null) done(first) else read(adjusted) { next ->
-                val found = next?.let { parser.parseScreen(source, it) }
-                val amounts = parser.reviewAmounts(first.orEmpty())
-                // 第二次识别不得将已经读到的金额改成别的数字。
-                if (found != null && (amounts.isEmpty() || found.amount in amounts)) done(next)
-                else done(first)
+            val firstInfo = first?.let { runCatching { parser.parseScreen(source, it) }.getOrNull() }
+            if (firstInfo != null) {
+                bitmap.recycle()
+                done(first)
+                return@read
+            }
+            val firstAmounts = first?.let {
+                runCatching { parser.reviewAmounts(it) }.getOrDefault(emptyList())
+            }.orEmpty()
+            // 手动截图总是再做一次对比度处理。深色支付页可能第一次返回空文本。
+            val retry = source == "screenshot" || first.isNullOrBlank() ||
+                parser.resultHint(source, first.orEmpty()) || firstAmounts.isNotEmpty() ||
+                Regex("支付|付款|转账|收款|退还|待对方|确认收款|交易详情").containsMatchIn(first.orEmpty())
+            val adjusted = try { if (retry) contrast(bitmap) else null } catch (_: Exception) { null }
+            bitmap.recycle()
+            if (adjusted == null) {
+                done(first)
+                return@read
+            }
+            read(adjusted) { next ->
+                val found = next?.let { runCatching { parser.parseScreen(source, it) }.getOrNull() }
+                val secondAmounts = next?.let {
+                    runCatching { parser.reviewAmounts(it) }.getOrDefault(emptyList())
+                }.orEmpty()
+                // 重试不得把已经识别到的金额替换成别的数值。
+                val compatible = found != null && (firstAmounts.isEmpty() ||
+                    firstAmounts.any { kotlin.math.abs(it - found.amount) < 0.005 })
+                when {
+                    compatible -> done(next)
+                    first.isNullOrBlank() && !next.isNullOrBlank() -> done(next)
+                    firstAmounts.isEmpty() && secondAmounts.isNotEmpty() -> done(next)
+                    secondAmounts.size > firstAmounts.size -> done(next)
+                    else -> done(first ?: next)
+                }
             }
         }
     }
@@ -107,3 +131,4 @@ object LocalOcr {
         } catch (_: Exception) { finish(null) }
     }
 }
+
