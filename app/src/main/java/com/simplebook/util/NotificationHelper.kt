@@ -52,13 +52,13 @@ object NotificationHelper {
      * 支付记账成功：弹一条普通通知（覆盖式，不堆积）。
      * @param uncertain 分类是否识别失败：true 时点按通知直接打开该记录的编辑框选分类
      */
-    fun showRecordNotification(context: Context, info: PaymentInfo, recordId: Long, uncertain: Boolean) {
+    fun showRecordNotification(context: Context, info: PaymentInfo, recordId: Long, uncertain: Boolean, update: Boolean = false) {
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
             return
         }
         ensureChannels(context)
         val launchIntent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (uncertain && recordId > 0) {
+        if (recordId > 0) {
             launchIntent.putExtra("edit_record_id", recordId)
         }
         val pi = PendingIntent.getActivity(
@@ -66,17 +66,18 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val typeText = if (info.type == 1) "收入" else "支出"
-        val title = if (uncertain) "简记账已记录 ¥${fmt(info.amount)}（默认餐饮）" else "简记账已记录 ¥${fmt(info.amount)}"
-        val content = if (uncertain) "点按选择这笔交易的类型" else "$typeText · ${info.category} · ${info.source}"
+        val title = "$typeText ¥${fmt(info.amount)} · ${info.category}"
+        val content = (info.merchant ?: info.source) + if (uncertain) " · 点按修改分类" else " · 已自动记账"
         val notification = NotificationCompat.Builder(context, CHANNEL_RECORD)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setOnlyAlertOnce(update)
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle(title)
             .setContentText(content)
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(
                     if (uncertain) {
-                        "$typeText · 默认餐饮\n${info.note}\n点按选择这笔交易的类型"
+                        "${info.note}\n点按选择这笔交易的类型"
                     } else {
                         "$typeText · ${info.category} · ${info.source}\n${info.note}"
                     }

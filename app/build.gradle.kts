@@ -12,8 +12,9 @@ android {
         applicationId = "com.simplebook"
         minSdk = 24
         targetSdk = 34
-        versionCode = 35
-        versionName = "2.8.7"
+        versionCode = 42
+        versionName = "3.1.1"
+        testInstrumentationRunner = "com.simplebook.RecognitionDeviceCheck"
     }
 
     buildTypes {
@@ -38,6 +39,7 @@ android {
     buildFeatures {
         compose = true
     }
+    sourceSets["androidTest"].java.srcDir("../tests")
 }
 
 dependencies {

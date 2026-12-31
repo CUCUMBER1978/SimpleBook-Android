@@ -2,11 +2,7 @@ package com.simplebook
 
 import android.app.Application
 import android.content.SharedPreferences
-import android.os.Handler
-import android.os.Looper
 import com.simplebook.data.Db
-import com.simplebook.util.NotificationHelper
-import com.simplebook.util.Prefs
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class App : Application() {
@@ -24,6 +20,7 @@ class App : Application() {
         // 只显示当前进程的处理阶段，不记录页面、金额或对方身份。
         val recognition = MutableStateFlow("等待支付结果")
         val connected = MutableStateFlow(false)
+        val notificationConnected = MutableStateFlow(false)
         val uiTick = MutableStateFlow(0)
 
         /** 编辑请求：通知跳转时携带记录 id，界面据此打开分类编辑框 */
@@ -43,6 +40,11 @@ class App : Application() {
         super.onCreate()
         db = Db(this)
         prefs = getSharedPreferences("simplebook", MODE_PRIVATE)
-
+        // 旧版临时账本模式不写真实账本。升级时改为普通暂停，避免未经用户操作就开始入账。
+        if (prefs.contains("preview_only")) {
+            val edit = prefs.edit().remove("preview_only")
+            if (prefs.getBoolean("preview_only", false)) edit.putBoolean("auto_record", false)
+            edit.apply()
+        }
     }
 }

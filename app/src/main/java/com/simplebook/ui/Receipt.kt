@@ -9,17 +9,24 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.simplebook.App
+import com.simplebook.data.importReceipt
+import com.simplebook.data.receiptKey
+import com.simplebook.parser.PaymentEvidence
 import com.simplebook.parser.PaymentInfo
 import com.simplebook.parser.PaymentParser
 import com.simplebook.service.LocalOcr
-import com.simplebook.service.PaymentAccessibilityService
+import com.simplebook.util.Prefs
 import kotlinx.coroutines.*
 import java.util.Calendar
 
@@ -86,10 +93,10 @@ private fun decodeSelectedBitmap(context: Context, uri: Uri): Bitmap? {
 }
 
 @Composable
-fun todayExpense(): Double {
+fun todayExpense(): Double? {
     val version by App.dbVersion.collectAsState()
     val tick by App.uiTick.collectAsState()
-    val today by produceState(0.0, version, tick) {
+    val today by produceState<Double?>(null, version, tick) {
         while (true) {
             val cal = Calendar.getInstance().apply {
                 set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
@@ -106,7 +113,7 @@ fun todayExpense(): Double {
                 throw cancelled
             } catch (_: Exception) {
                 App.recognition.value = "读取账本失败"
-                0.0
+                null
             }
             delay((end - System.currentTimeMillis() + 50).coerceAtLeast(500))
         }
@@ -121,24 +128,23 @@ fun ImportReceipt() {
     var draft by remember { mutableStateOf<PaymentInfo?>(null) }
     var issue by remember { mutableStateOf("") }
     var amounts by remember { mutableStateOf(emptyList<Double>()) }
-    var transfer by remember { mutableStateOf(false) }
+    var suggestion by remember { mutableStateOf<PaymentInfo?>(null) }
     var ocrPreview by remember { mutableStateOf("") }
     if (issue.isNotBlank()) AlertDialog(
         onDismissRequest = { issue = "" },
         title = { Text("核对截图") },
-        text = { Column {
+        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(issue)
             if (ocrPreview.isNotBlank()) {
                 Text(
                     "识别到：" + ocrPreview,
-                    color = SiteWhite.copy(alpha = 0.72f),
+                    color = SiteText.copy(alpha = 0.72f),
                     style = MaterialTheme.typography.bodySmall
                 )
             }
             for (amount in amounts.take(4)) {
                 TextButton(onClick = {
-                    val category = if (transfer) "转账" else "餐饮"
-                    draft = PaymentInfo(amount, 0, category, "", "截图导入", false)
+                    draft = suggestion?.copy(amount = amount)
                     issue = ""
                 }) { Text("选用 ¥" + fmt(amount) + "，核对后保存") }
             }
@@ -149,23 +155,31 @@ fun ImportReceipt() {
         if (uri != null) scope.launch {
             busy = true
             issue = ""
-            val bitmap = withContext(Dispatchers.IO) {
-                runCatching { decodeSelectedBitmap(context, uri) }.getOrNull()
+            amounts = emptyList()
+            suggestion = null
+            ocrPreview = ""
+            val input = withContext(Dispatchers.IO) {
+                runCatching { decodeSelectedBitmap(context, uri)?.let { it to receiptKey(it) } }.getOrNull()
             }
-            if (bitmap == null) {
+            if (input == null) {
                 busy = false
                 Toast.makeText(context, "图片读取失败", Toast.LENGTH_SHORT).show()
-            } else LocalOcr.readPayment(bitmap, "screenshot") { text ->
+            } else LocalOcr.readPayment(input.first, "screenshot") { reading ->
                 try {
-                    ocrPreview = text.orEmpty().replace(Regex("\\s+"), " ").trim().take(240)
-                    val recognized = text?.let { PaymentParser.parseScreen("screenshot", it) }
+                    val text = reading?.text
+                    val recognized = reading?.payment
                     if (recognized == null) {
+                        ocrPreview = text.orEmpty().replace(Regex("\\s+"), " ").trim().take(240)
                         busy = false
-                        amounts = text?.let { PaymentParser.reviewAmounts(it) }.orEmpty()
-                        transfer = text?.contains("转账") == true || text?.contains("确认收款") == true
+                        val conflicts = reading?.conflictingAmounts.orEmpty()
+                        amounts = conflicts.ifEmpty { text?.let { PaymentParser.reviewAmounts(it) }.orEmpty() }
+                        suggestion = if (text != null && amounts.isNotEmpty()) {
+                            Prefs.applyMerchantCategory(PaymentParser.receiptDraft(text, amounts.first(), conflicts.isNotEmpty()))
+                        } else null
                         issue = when {
-                            text == null -> "设备文字识别服务未能处理这张图，请在设置中运行图片自检。"
+                            text == null -> "无法识别这张图，请换一张清晰的支付截图，或手动记账。"
                             text.isBlank() -> "图中未读到文字，请检查截图是否空白。"
+                            conflicts.isNotEmpty() -> "两次识别的金额或收支方向不同，未自动保存。请选择金额后核对。"
                             amounts.isNotEmpty() -> "未能确定唯一的成交结果。请选择实际金额，并核对收支方向和日期。不会自动保存。"
                             else -> "读到了文字，但没有找到明确金额。请裁剪至支付状态和金额区域后重试。"
                         }
@@ -175,27 +189,26 @@ fun ImportReceipt() {
                         scope.launch {
                             val saved = withContext(Dispatchers.IO) {
                                 runCatching {
-                                    val id = App.db.insert(
-                                        recognized.amount,
-                                        recognized.type,
-                                        recognized.category,
-                                        recognized.note.trim(),
-                                        recognized.source,
-                                        System.currentTimeMillis()
-                                    )
-                                    check(id > 0L)
-                                    App.bump()
-                                }.isSuccess
+                                    val info = Prefs.personalize(recognized)
+                                    val time = PaymentEvidence.receiptTime(reading.text, info)
+                                    val wallet = PaymentEvidence.receiptWallet(reading.text, info)
+                                    val id = App.db.importReceipt(info, time ?: System.currentTimeMillis(), input.second, wallet)
+                                    if (id > 0) App.bump()
+                                    when {
+                                        id < 0 -> "这张截图或这笔交易已经记过，未重复保存"
+                                        time != null -> {
+                                            val date = java.text.SimpleDateFormat("yyyy.MM.dd", java.util.Locale.CHINA)
+                                            "已保存到 " + date.format(java.util.Date(time)) + " · ${info.category} ¥" + fmt(info.amount)
+                                        }
+                                        else -> "已保存到今天 · ${info.category} ¥" + fmt(info.amount)
+                                    }
+                                }.getOrNull()
                             }
                             busy = false
-                            if (saved) {
+                            if (saved != null) {
                                 draft = null
                                 ocrPreview = ""
-                                Toast.makeText(
-                                    context,
-                                    "识别成功，已自动保存 ¥" + fmt(recognized.amount),
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                Toast.makeText(context, saved, Toast.LENGTH_SHORT).show()
                             } else {
                                 issue = "识别成功，但自动保存失败，请重试或手动录入。"
                             }
@@ -211,48 +224,12 @@ fun ImportReceipt() {
     TextButton(
         enabled = !busy,
         onClick = { pick.launch("image/*") },
-        colors = ButtonDefaults.textButtonColors(contentColor = SiteWhite)
-    ) { Text(if (busy) "识别中" else "选截图", color = SiteWhite) }
+        contentPadding = PaddingValues(horizontal = 13.dp, vertical = 8.dp),
+        colors = ButtonDefaults.textButtonColors(containerColor = SiteRaised, contentColor = SiteText)
+    ) {
+        Icon(Icons.Outlined.Image, null, Modifier.size(17.dp))
+        Spacer(Modifier.width(5.dp))
+        Text(if (busy) "识别中" else "选截图", style = MaterialTheme.typography.labelMedium)
+    }
     draft?.let { AddRecordDialog(initial = null, draft = it, onDismiss = { draft = null }) }
 }
-
-@Composable
-fun DemoDialog() {
-    val demo = PaymentAccessibilityService.demo
-    val result by demo.collectAsState()
-    DisposableEffect(Unit) { onDispose { demo.value = "" } }
-    if (result.isNotEmpty()) {
-        val transfer = remember { result == PaymentAccessibilityService.TRANSFER_TEST }
-        LaunchedEffect(result) {
-            if (result == "等待识别" || result == PaymentAccessibilityService.TRANSFER_TEST) {
-                delay(8500)
-                demo.compareAndSet(if (transfer) PaymentAccessibilityService.TRANSFER_TEST else "等待识别", "未收到识别结果，请检查无障碍服务")
-            }
-        }
-        AlertDialog(onDismissRequest = { demo.value = "" },
-            title = { Text(if (transfer) "模拟转账" else "模拟订单") },
-            text = { Column {
-                if (transfer) {
-                    // 在模拟窗口中只绘制支付信息，不向无障碍树提供这些文字，验证真实的图片回退路径。
-                    val visual = if (android.os.Build.VERSION.SDK_INT >= 34)
-                        Modifier.clearAndSetSemantics { } else Modifier
-                    Column(visual) {
-                        Text("¥0.01", style = MaterialTheme.typography.headlineMedium)
-                        Text("待对方确认收款", style = MaterialTheme.typography.titleLarge)
-                        Text("24小时内未收款，将原路退回")
-                    }
-                } else {
-                    Text("拼单成功", style = MaterialTheme.typography.titleLarge)
-                    Text("商品总价 ¥35.90")
-                    Text("已优惠 ¥10.00")
-                    Text("实付 ¥25.90", style = MaterialTheme.typography.headlineMedium)
-                    Text("猜你喜欢")
-                    Text("推荐商品 ¥6.90")
-                }
-                Text(result, color = MaterialTheme.colorScheme.primary)
-                Text("仅使用临时账本", style = MaterialTheme.typography.bodySmall)
-            } },
-            confirmButton = { TextButton(onClick = { demo.value = "" }) { Text("关闭") } })
-    }
-}
-

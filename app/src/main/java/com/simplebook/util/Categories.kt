@@ -15,14 +15,25 @@ object Categories {
         "工资" to "💰", "红包" to "🧧", "转账" to "🔄", "退款" to "↩", "其他收入" to "🧾"
     )
 
-    private val expensePalette = listOf(
-        "#4E7CF6", "#2BB673", "#F6A93B", "#F36C8E", "#8E6FE8",
-        "#29B6C7", "#F55F4E", "#8BC34A", "#78909C", "#C0A062", "#5B8DEF"
+    // 首页、流水、编辑和统计共用同一组分类色。
+    private val nightPalette = mapOf(
+        "餐饮" to Color(0xFFFFB779), "购物" to Color(0xFF8DAEFF),
+        "交通" to Color(0xFF62D9C6), "娱乐" to Color(0xFFBD9CFF),
+        "居住" to Color(0xFFE2CC83), "通讯" to Color(0xFF76CEF8),
+        "医疗" to Color(0xFFFF8E8A), "教育" to Color(0xFFA1D98B),
+        "人情" to Color(0xFFFFA4CF), "转账" to Color(0xFF9599FC),
+        "工资" to Color(0xFF6CE5C3), "红包" to Color(0xFFFF8C82),
+        "退款" to Color(0xFF88B7FF)
     )
 
-    private val incomeColorMap = mapOf(
-        "工资" to "#2BB673", "红包" to "#E5484D", "转账" to "#4E7CF6",
-        "退款" to "#8E6FE8", "其他收入" to "#78909C"
+    private val dayPalette = mapOf(
+        "餐饮" to Color(0xFFB35411), "购物" to Color(0xFF3865C4),
+        "交通" to Color(0xFF008077), "娱乐" to Color(0xFF8250B8),
+        "居住" to Color(0xFF906907), "通讯" to Color(0xFF08789E),
+        "医疗" to Color(0xFFC53E46), "教育" to Color(0xFF467C30),
+        "人情" to Color(0xFFB33879), "转账" to Color(0xFF6154C4),
+        "工资" to Color(0xFF00745D), "红包" to Color(0xFFB73535),
+        "退款" to Color(0xFF346EBA)
     )
 
     fun namesOf(type: Int): List<Pair<String, String>> = if (type == 0) expense else income
@@ -30,10 +41,7 @@ object Categories {
     fun emojiOf(category: String): String =
         (expense + income).firstOrNull { it.first == category }?.second ?: "🧾"
 
-    fun colorOf(category: String): Color {
-        incomeColorMap[category]?.let { return Color(android.graphics.Color.parseColor(it)) }
-        val idx = expense.indexOfFirst { it.first == category }
-        return if (idx >= 0) Color(android.graphics.Color.parseColor(expensePalette[idx]))
-        else Color(0xFF78909C)
-    }
+    fun colorOf(category: String, nightMode: Boolean): Color =
+        if (nightMode) nightPalette[category] ?: Color(0xFFA7AFBE)
+        else dayPalette[category] ?: Color(0xFF617280)
 }
