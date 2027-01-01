@@ -19,6 +19,7 @@ import com.simplebook.parser.PaymentInfo
 import com.simplebook.parser.PaymentParser
 import com.simplebook.parser.PaymentReading
 import com.simplebook.parser.ScreenLine
+import com.simplebook.parser.WalletHistory
 import com.simplebook.parser.needsDetails
 import com.simplebook.parser.withDetailsFrom
 import com.simplebook.util.Prefs
@@ -37,6 +38,8 @@ class PaymentAccessibilityService : AccessibilityService() {
     private var lastImage = -5000L
     private var processingImage = false
     private var imageVersion = 0L
+    private var imageRequest = 0L
+    private var lastNodePayment: PaymentInfo? = null
     private var lastSaved: PaymentInfo? = null
     private var lastSavedAt = 0L
     private var diagnostic = "idle"
@@ -51,6 +54,7 @@ class PaymentAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         App.prefs.registerOnSharedPreferenceChangeListener(prefsListener)
         App.connected.value = true
+        handler.postDelayed({ if (App.connected.value) Prefs.ensureNoticeConnection(applicationContext) }, 2500L)
         // 仅从下一次前台界面事件开始，避免重连时重复记入旧页面。
     }
 
@@ -65,12 +69,16 @@ class PaymentAccessibilityService : AccessibilityService() {
         if (pkg !in PaymentParser.sources) return
         val incomingClass = if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
             event.className?.toString().orEmpty() else ""
-        val changed = pkg != current || (event.windowId >= 0 && eventWindow != event.windowId) ||
-            (incomingClass.isNotEmpty() && incomingClass != windowClass)
+        val newWindow = pkg != current || (event.windowId >= 0 && eventWindow != event.windowId)
+        val changed = newWindow || (incomingClass.isNotEmpty() && incomingClass != windowClass)
         if (changed) {
-            finishWaiting()
-            current = pkg
-            eventWindow = event.windowId
+            // 同一窗口的类名可能晚于第一批节点到达，不能因此抢先写入加载中的数值。
+            if (newWindow) {
+                finishWaiting()
+                current = pkg
+                eventWindow = event.windowId
+                lastNodePayment = null
+            } else imageVersion++
             generation++
             pending = false
             windowClass = ""
@@ -91,7 +99,11 @@ class PaymentAccessibilityService : AccessibilityService() {
                 handler.postDelayed({ check(pass + 1) }, if (pass == 0) 740L else 1200L)
             }
             check(0)
-        }, if (changed) 180L else 340L)
+        }, when {
+            changed -> 180L
+            waiting != null -> 85L
+            else -> 340L
+        })
     }
 
     private fun active(pkg: String) = App.connected.value && Prefs.autoRecord && pkg in PaymentParser.sources
@@ -103,11 +115,12 @@ class PaymentAccessibilityService : AccessibilityService() {
     @SuppressLint("NewApi")
     @Suppress("DEPRECATION")
     @TargetApi(34)
-    private fun scan(pkg: String, token: Int): Boolean {
+    private fun scan(pkg: String, token: Int, confirmOnly: Boolean = false): Boolean {
         if (!active(pkg) || PaymentParser.isPrivateWindow(windowClass)) return true
         val root = runCatching { rootInActiveWindow }.getOrNull()
         if (root == null || root.packageName.isNullOrEmpty()) {
             root?.recycle()
+            if (confirmOnly) return false
             // 无根节点时必须由刚刚的包名事件和当前聚焦的应用窗口共同确认。
             if (Prefs.allowsWindowImage(pkg) && PaymentParser.needsWalletImage(pkg, emptyList(), windowClass) && eventWindow >= 0 && Build.VERSION.SDK_INT >= 34) {
                 val foreground = runCatching { windows.any { it.id == eventWindow && it.isActive && it.isFocused &&
@@ -117,7 +130,7 @@ class PaymentAccessibilityService : AccessibilityService() {
             return false
         }
         try {
-            if (root.packageName?.toString() != pkg) return false
+            if (root.packageName?.toString() != pkg || eventWindow >= 0 && root.windowId != eventWindow) return false
             val blocks = arrayListOf<ScreenLine>()
             val bounds = android.graphics.Rect()
             var visited = 0
@@ -149,8 +162,8 @@ class PaymentAccessibilityService : AccessibilityService() {
             val text = rows.joinToString("\n")
             val result = PaymentParser.inspect(pkg, text)
             val info = result.payment?.let { it.copy(reference = PaymentEvidence.reference(text, it)) }
-            if (skipHistory(pkg, PaymentParser.isHistoricalResult(text))) return true
-            if (info == null) {
+            if (skipHistory(pkg, WalletHistory.isHistorical(text))) return true
+            if (info == null && !confirmOnly) {
                 val expires = checkout.expiresAt
                 checkout.observe(pkg, text, SystemClock.elapsedRealtime())
                 if (expires != checkout.expiresAt) {
@@ -159,14 +172,20 @@ class PaymentAccessibilityService : AccessibilityService() {
                 }
             }
             if (result.blocked) {
+                if (waiting != null || processingImage && lastImageWindow == root.windowId)
+                    status(pkg, "未确认本次交易，已跳过")
                 waiting = null
+                lastNodePayment = null
                 imageVersion++
                 return true
             }
             if (info != null) {
-                accept(info)
+                if (lastNodePayment != info && processingImage && lastImageWindow == root.windowId) imageVersion++
+                lastNodePayment = info
+                accept(info, fromNodes = true)
                 if (!info.needsDetails) return true
             }
+            if (confirmOnly) return true
             if (Build.VERSION.SDK_INT >= 34) {
                 val direct = Prefs.allowsWindowImage(pkg) && PaymentParser.needsWalletImage(pkg, rows, windowClass)
                 if (direct) tryImage(pkg, root.windowId, token, true, PaymentReading(text, info))
@@ -205,13 +224,22 @@ class PaymentAccessibilityService : AccessibilityService() {
 
     // 支付状态和金额往往先于商户加载。短暂等待同一窗口的后续节点或图片，
     // 超时或离开结果页时保留已确认的支付。
-    private fun accept(info: PaymentInfo) {
-        if (waiting?.merge(info) == true) return
-        finishWaiting()
-        val pendingResult = PendingPayment(info)
-        waiting = pendingResult
-        // 即使商户和金额已齐全，也留一小段时间给同一页补出的失败、撤销或多笔信号。
-        handler.postDelayed({ if (waiting === pendingResult) finishWaiting() }, if (info.needsDetails) 1450L else 850L)
+    private fun accept(info: PaymentInfo, fromNodes: Boolean) {
+        when (waiting?.observe(info, fromNodes)) {
+            PendingPayment.Change.KEEP -> return
+            PendingPayment.Change.NEXT -> finishWaiting()
+            PendingPayment.Change.REPLACE -> imageVersion++
+            null -> Unit
+        }
+        val candidate = PendingPayment(info, fromNodes)
+        waiting = candidate
+        // 确认前只复读当前窗口的节点。此时可能已有撤销、折后实付等更新，
+        // 而相应的内容变化事件仍在队列中。复核不截图，也不刷新结算页线索。
+        handler.postDelayed({
+            if (waiting !== candidate) return@postDelayed
+            if (active(current)) scan(current, generation, confirmOnly = true)
+            if (waiting === candidate) finishWaiting()
+        }, if (info.needsDetails) 1450L else 850L)
     }
 
     private fun finishWaiting() {
@@ -238,6 +266,7 @@ class PaymentAccessibilityService : AccessibilityService() {
 
     @TargetApi(34)
     private fun recognizeWindow(pkg: String, windowId: Int, token: Int, blank: Boolean, nodes: PaymentReading?) {
+        val request = ++imageRequest
         val imageAtStart = imageVersion
         val round = scanRound
         val originalCheckout = checkout.expiresAt
@@ -248,8 +277,9 @@ class PaymentAccessibilityService : AccessibilityService() {
         try {
             takeScreenshotOfWindow(windowId, mainExecutor, object : TakeScreenshotCallback {
                 override fun onFailure(errorCode: Int) {
+                    if (request != imageRequest) return
                     processingImage = false
-                    if (token != generation) return
+                    if (token != generation || imageAtStart != imageVersion) return
                     if (errorCode == ERROR_TAKE_SCREENSHOT_SECURE_WINDOW) {
                         status(pkg, "当前窗口受保护，已跳过图片识别")
                     } else status(pkg, "系统未提供窗口图像（$errorCode）")
@@ -257,12 +287,17 @@ class PaymentAccessibilityService : AccessibilityService() {
                 override fun onSuccess(result: ScreenshotResult) {
                     val bitmap = runCatching {
                         result.hardwareBuffer.use { buffer ->
-                            if (!active(pkg) || generation != token || (blank && !Prefs.allowsWindowImage(pkg))) null else
+                            if (request != imageRequest || imageAtStart != imageVersion || !active(pkg) ||
+                                generation != token || (blank && !Prefs.allowsWindowImage(pkg))) null else
                                 Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
                         }
                     }.getOrNull()
-                    if (bitmap == null) { processingImage = false; return }
+                    if (bitmap == null) {
+                        if (request == imageRequest) processingImage = false
+                        return
+                    }
                     LocalOcr.readPayment(bitmap, pkg) { reading ->
+                        if (request != imageRequest) return@readPayment
                         processingImage = false
                         if (imageAtStart != imageVersion || !active(pkg) ||
                             (blank && !Prefs.allowsWindowImage(pkg))) return@readPayment
@@ -282,6 +317,8 @@ class PaymentAccessibilityService : AccessibilityService() {
                             PaymentParser.blocksAutomaticResult(pkg, reading.text)) {
                             waiting = null
                             imageVersion++
+                            diagnostic = PaymentParser.diagnostics(pkg, reading.text)
+                            status(pkg, "未确认本次交易，已跳过")
                             return@readPayment
                         }
                         val payment = when {
@@ -292,7 +329,7 @@ class PaymentAccessibilityService : AccessibilityService() {
                         diagnostic = if (text == null) "engine-error" else PaymentParser.diagnostics(pkg, text)
                         if (payment != null) {
                             if (!payment.needsDetails && round == scanRound) scanRound++
-                            accept(payment)
+                            accept(payment, fromNodes = false)
                         } else status(pkg, when {
                             text == null -> "本机识别引擎不可用"
                             text.isBlank() -> "窗口没有可读文字"
@@ -315,6 +352,8 @@ class PaymentAccessibilityService : AccessibilityService() {
         waiting = null
         checkout.clear()
         lastSaved = null
+        lastNodePayment = null
+        imageRequest++
         imageVersion++
         generation++
         pending = false

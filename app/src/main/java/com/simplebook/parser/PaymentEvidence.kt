@@ -179,7 +179,21 @@ internal class CheckoutTrail {
 }
 
 /** 结果页内容逐步加载。相同金额也要核对来源、交易性质、店名与凭据。 */
-internal class PendingPayment(var info: PaymentInfo) {
+internal class PendingPayment(var info: PaymentInfo, private var hasNodes: Boolean = true) {
+    enum class Change { KEEP, REPLACE, NEXT }
+
+    // 仅比较同一窗口尚未保存的结果。前后两帧不一致并不代表付了两笔。
+    // 同类凭据确实不同才允许把旧结果先送入账本。迟到的图不能替换较新的节点。
+    fun observe(next: PaymentInfo, fromNodes: Boolean): Change {
+        if (merge(next)) {
+            hasNodes = hasNodes || fromNodes
+            return Change.KEEP
+        }
+        if (!fromNodes && hasNodes) return Change.KEEP
+        if (info.source != next.source || PaymentEvidence.differentReference(info, next)) return Change.NEXT
+        return Change.REPLACE
+    }
+
     fun merge(next: PaymentInfo): Boolean {
         if (info.source != next.source || info.amount != next.amount ||
             PaymentEvidence.differentReference(info, next) || PaymentEvidence.differentMerchants(info, next) ||

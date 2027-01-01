@@ -12,7 +12,7 @@ internal object StatementParser {
     private data class Refund(val time: Long, val amount: Double, val uncounted: Boolean)
 
     private val spaces = Regex("""[\s\u00a0\u3000\uFEFF]+""")
-    private val wide = Regex("[０-９＋－，．：／（）]")
+    private val wide = Regex("[０-９＋－，．：／（）Ａ-Ｚａ-ｚ]")
     private fun normalize(s: String) = s.trim().replace(wide) { (it.value[0] - 0xfee0).toString() }
     private fun label(s: String) = normalize(s).replace(spaces, "").removeSuffix("(元)")
         .removeSuffix("(人民币元)").removeSuffix("(人民币)")
@@ -137,6 +137,9 @@ internal object StatementParser {
     )
     private val packet = Regex("^(?:微信|支付宝|普通|群|拼手气|发出|发|收到|收)?红包(?:$|[（(\\-])")
     private val transfer = Regex("^(?:微信|支付宝|银行|向他人|好友|个人)?(?:转账|转帐|汇款|转入|转出)|^二维码收款|^收款码收款")
+    // 在已经确认转出的行内，极少数账单直接把费用项目放在“商品”列。
+    // 不扫描对方昵称，不把“午饭”等无标注自由文本当作转账说明。
+    private val feePurpose = Regex("""^(?:房租|住房租金|房屋租金|房租水电|水电费|燃气费|物业费|学费|培训费|挂号费|医疗费|停车费|车费|打车费|话费|网费|宽带费|随礼|礼金)$""")
     private val debitCategory = setOf("转账支出", "转出", "支出", "发红包", "发出红包")
     private val creditCategory = setOf("转账收入", "转入", "收入", "二维码收款", "收款", "收红包", "收到红包", "工资", "工资收入")
     private val privateText = Regex("""[\r\n\u0000-\u001f@*＊=:：<>#?？]|尾号|手机号|银行账号|银行卡|身份证|收货人|联系人|收件人|地址|订单号|交易号|微信号""")
@@ -198,7 +201,8 @@ internal object StatementParser {
                 make(category, basis, "$source $basis", guessed = basis != "到账")
             }
             transfer.containsMatchIn(kind) || transfer.containsMatchIn(goods) ->
-                make("转账", "转账", "${source}转账").withTransferPurpose(goods)
+                make("转账", "转账", "${source}转账").withTransferPurpose(
+                    if (feePurpose.matches(goods)) "转账说明：$goods" else goods)
             else -> {
                 // 交易对方可能是个人昵称。只允许通过商家形态检查的名称写入，不把商品、附言、地址或账号写入备注。
                 val safePeer = peer.takeIf { !privateText.containsMatchIn(it) &&

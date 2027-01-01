@@ -12,8 +12,8 @@ android {
         applicationId = "com.simplebook"
         minSdk = 24
         targetSdk = 34
-        versionCode = 42
-        versionName = "3.1.1"
+        versionCode = 45
+        versionName = "3.1.4"
         testInstrumentationRunner = "com.simplebook.RecognitionDeviceCheck"
     }
 

@@ -29,6 +29,36 @@ class RecognitionDeviceCheck : Instrumentation() {
     override fun onStart() {
         val report = StringBuilder()
         val checks = runCatching {
+            if (suite == "imageAudit" || suite == "imageHoldout" || suite == "imageSafety" ||
+                suite == "imageLayout" || suite.startsWith("images:") || suite.startsWith("probe:")) {
+                ReceiptMatrix.run(suite) { line ->
+                    sendStatus(0, Bundle().apply { putString("stream", line + "\n") })
+                }
+                return@runCatching
+            }
+            if (suite == "glyphs") {
+                AmountGlyphCheck.run { line ->
+                    sendStatus(0, Bundle().apply { putString("stream", line + "\n") })
+                }
+                return@runCatching
+            }
+            if (suite == "words") {
+                WordGlyphCheck.run { line ->
+                    sendStatus(0, Bundle().apply { putString("stream", line + "\n") })
+                }
+                return@runCatching
+            }
+            if (suite == "walletMatrix" || suite == "walletTrace") {
+                WalletMatrix.run(suite) { line ->
+                    sendStatus(0, Bundle().apply { putString("stream", line + "\n") })
+                }
+                return@runCatching
+            }
+            if (suite == "walletWx" || suite == "walletAli") {
+                report.appendLine(runCatching { checkOpenWallet(suite) }
+                    .getOrElse { "window-unavailable " + it.javaClass.simpleName })
+                return@runCatching
+            }
             if (suite == "integrity") {
                 report.appendLine(ledgerDigest(targetContext))
                 return@runCatching
@@ -44,8 +74,9 @@ class RecognitionDeviceCheck : Instrumentation() {
             if (suite == "parser") {
                 // Android 使用 ICU 正则引擎。测试用相同语料检查它与桌面 JVM 的差异。
                 var failed = 0
-                for (name in listOf("Evidence", "Boundary", "Notice", "Merchant", "StatementFiles",
-                    "Statement", "Transaction", "TransferPurpose", "Payment")) {
+                for (name in listOf("Evidence", "Boundary", "Notice", "NoticeAudit", "Merchant", "CategoryAudit", "StatementFiles",
+                    "Statement", "Transaction", "TransferPurpose", "Payment", "ReceiptAudit", "ReceiptShopText", "ReceiptStatusText",
+                    "ReceiptImageAmount", "WalletHistory", "WalletAgreement")) {
                     val result = runCatching { Class.forName(name + "CheckKt", true, context.classLoader)
                         .getMethod("main").invoke(null) }
                     if (result.isSuccess) report.appendLine("$name OK") else {

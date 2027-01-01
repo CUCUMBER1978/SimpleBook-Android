@@ -193,7 +193,7 @@ internal fun SettingsScreen(imageExport: ImageExportModel, theme: ThemeTransitio
             Column(Modifier.fillMaxWidth().padding(top = 26.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Brand()
                 Spacer(Modifier.height(8.dp))
-                Text("简记账 v3.1.1", style = MaterialTheme.typography.titleSmall)
+                Text("简记账 v3.1.4", style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(4.dp))
                 Text("纯本地记账 · 无网络权限 · 数据不离开手机", style = MaterialTheme.typography.bodySmall, color = SiteMuted)
             }

@@ -90,6 +90,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         // 从系统设置页返回时刷新服务开关状态
+        Prefs.ensureNoticeConnection(applicationContext)
         App.bumpUi()
     }
 

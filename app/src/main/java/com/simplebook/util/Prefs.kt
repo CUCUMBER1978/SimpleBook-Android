@@ -1,7 +1,15 @@
 package com.simplebook.util
 
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
+import android.service.notification.NotificationListenerService
+import androidx.annotation.MainThread
 import com.simplebook.App
 import com.simplebook.data.Record
 import com.simplebook.parser.PaymentInfo
@@ -10,8 +18,6 @@ import com.simplebook.parser.PaymentNotice
 import com.simplebook.parser.MerchantClassifier
 import com.simplebook.parser.isPurchase
 import com.simplebook.service.PaymentNotificationService
-import android.content.ComponentName
-import android.content.Intent
 
 /** 应用偏好设置与系统服务开关状态 */
 object Prefs {
@@ -96,14 +102,51 @@ object Prefs {
     private fun listener(context: Context) = ComponentName(context, PaymentNotificationService::class.java)
 
     fun hasNotificationAccess(context: Context): Boolean = runCatching {
-        if (android.os.Build.VERSION.SDK_INT >= 27)
+        val component = listener(context)
+        if (Build.VERSION.SDK_INT >= 27)
             context.getSystemService(android.app.NotificationManager::class.java)
-                .isNotificationListenerAccessGranted(listener(context))
-        else context.packageName in androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(context)
+                .isNotificationListenerAccessGranted(component)
+        else Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
+            .orEmpty().splitToSequence(':').any { ComponentName.unflattenFromString(it) == component }
     }.getOrDefault(false)
 
+    private var lastBindRequest = -1L
+    private var bindingResetAttempted = false
+
+    private fun needsNoticeConnection(context: Context) = autoRecord && notificationReading &&
+        !App.notificationConnected.value && hasNotificationAccess(context)
+
+    // 覆盖安装或进程重建时，部分系统保留通知授权但未重新绑定监听器。
+    // 仅请求恢复机主已启用的服务，不申请权限、不查询过去的通知。
+    @MainThread
+    fun ensureNoticeConnection(context: Context) {
+        val app = context.applicationContext
+        if (!needsNoticeConnection(app)) return
+        val now = SystemClock.elapsedRealtime()
+        if (lastBindRequest >= 0 && now - lastBindRequest < 15_000L) return
+        lastBindRequest = now
+        val component = listener(app)
+        runCatching { NotificationListenerService.requestRebind(component) }
+
+        // 系统注册失败后仍可能把组件视为已启用，普通重连会被忽略。先给系统
+        // 留出连接时间，再核验授权和开关。每个进程最多重置一次本组件的绑定。
+        if (Build.VERSION.SDK_INT < 34 || bindingResetAttempted) return
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (bindingResetAttempted || lastBindRequest != now || !needsNoticeConnection(app))
+                return@postDelayed
+            bindingResetAttempted = true
+            runCatching {
+                try {
+                    NotificationListenerService.requestUnbind(component)
+                } finally {
+                    NotificationListenerService.requestRebind(component)
+                }
+            }
+        }, 4_000L)
+    }
+
     fun openNotificationAccess(context: Context): Boolean {
-        if (android.os.Build.VERSION.SDK_INT >= 30 && runCatching {
+        if (Build.VERSION.SDK_INT >= 30 && runCatching {
                 context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
                     .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, listener(context).flattenToString()))
             }.isSuccess) return true

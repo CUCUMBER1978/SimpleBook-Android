@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>支付识别验证 · 简记账 3.1.3</title>
+<style>
+:root{color-scheme:light dark;--paper:#f7f8f8;--surface:#fff;--ink:#182326;--muted:#55656a;--line:#dde4e5;--brand:#006e59;--tint:#def4ec;--old:#88999f;--warn:#a23818;--soft:#f4f6f6}
+@media(prefers-color-scheme:dark){:root{--paper:#101516;--surface:#192022;--ink:#edf5f4;--muted:#acbdbd;--line:#354345;--brand:#7ae5c8;--tint:#173f36;--old:#7e969b;--warn:#ffad91;--soft:#222d30}}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1120px;margin:auto;padding:32px 28px 88px}
+header,.flex,nav,.filters,.pager{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{padding-bottom:23px;border-bottom:1px solid var(--line);justify-content:space-between}
+.brand{display:inline-flex;align-items:center;font-weight:700;gap:10px}
+.badge{background:var(--tint);color:var(--brand);display:inline-block;font-size:12px;border-radius:6px;padding:4px 10px}
+.logo{height:25px;width:25px;border-radius:7px;background:var(--brand);display:inline-grid;place-items:center}
+.logo:after{content:"";display:block;width:10px;height:5px;border:solid var(--surface);border-width:0 0 2px 2px;transform:translateY(-1px) rotate(-45deg)}
+h1,h2,p{margin:0}h1{margin-top:30px;font-size:clamp(28px,4vw,40px);letter-spacing:-.035em;line-height:1.32}
+h2{font-size:19px;letter-spacing:-.02em}p,small,.muted{color:var(--muted)}p{margin-top:9px;font-size:14px;max-width:76ch}small{font-size:13px}
+nav{margin-top:24px;border-bottom:1px solid var(--line);gap:24px}
+button,input,select{font:inherit;color:inherit;background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:9px 15px;min-width:0;max-width:100%}
+button,select,summary{cursor:pointer}button:hover:not(:disabled),select:hover{color:var(--brand)}button:disabled{opacity:.42;cursor:auto}
+nav button{border:none;background:transparent;border-radius:0;padding:11px 0;color:var(--muted);border-bottom:3px solid transparent}
+nav button[aria-pressed=true]{color:var(--brand);border-color:currentColor;font-weight:650}
+section{margin-top:26px}article{border:1px solid var(--line);background:var(--surface);border-radius:17px;padding:24px}
+.overview{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:32px;align-items:center}
+.big{display:block;margin-top:2px;font-size:clamp(40px,6vw,58px);line-height:1.2;letter-spacing:-.055em;font-weight:650}
+.up{color:var(--brand)}.warn{color:var(--warn)}.bold{font-weight:650}
+.compare{display:grid;grid-template-columns:48px 1fr auto;align-items:center;gap:12px;margin-top:12px;font-size:13px}
+.rail{height:11px;background:var(--soft);border-radius:3px;overflow:hidden}
+.rail i{display:block;background:var(--old);height:100%}.rail .current{background:var(--brand)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:right;border-bottom:1px solid var(--line);padding:10px 8px;white-space:nowrap}
+th:first-child,td:first-child{text-align:left;padding-left:0}th:last-child,td:last-child{padding-right:0}
+th{font-size:13px;color:var(--muted);font-weight:500}tr:last-child td{border-bottom:none}
+.groupnote{display:block;font-size:13px;padding-top:15px;margin-top:18px;border-top:1px solid var(--line);color:var(--muted)}
+.scroll{overflow:auto}.split{justify-content:space-between;margin-bottom:12px}
+#grouping{font-size:14px;min-height:42px}.filters{margin:16px 0}.filters>*{font-size:14px}.filters input{flex:1;min-width:min(200px,100%)}
+.pager{justify-content:flex-end;margin-top:15px;font-size:14px}.pager span{margin-right:auto}
+summary{list-style:none;display:grid;grid-template-columns:minmax(0,1fr) 106px 28px 106px 20px;align-items:center;gap:6px;padding:15px 0;font-size:14px}
+summary::-webkit-details-marker{display:none}summary .arrow{text-align:center;color:var(--muted)}
+summary .chev{color:var(--muted);justify-self:end;text-align:center}details[open] summary .chev{transform:rotate(180deg)}
+details{border-top:1px solid var(--line)}details[open]{padding-bottom:12px}
+.subject{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;overflow-wrap:anywhere}
+.identifier{font:12px/1.4 ui-monospace,monospace;color:var(--muted)}
+.details{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;background:var(--soft);border-radius:10px;padding:16px}
+.cell{overflow-wrap:anywhere;font-size:14px;white-space:pre-wrap}
+.cell small{display:block;color:var(--muted);margin-bottom:3px}
+.data-row{margin-bottom:9px}footer{color:var(--muted);font-size:13px;line-height:1.75;margin:28px auto}
+@media(max-width:760px){main{padding:20px 16px 50px}.overview{grid-template-columns:1fr;gap:18px}article{padding:18px}nav{gap:16px}.details{grid-template-columns:1fr}summary{grid-template-columns:auto 20px auto 1fr;gap:4px 6px}summary .subject{grid-column:1/-1}nav button{font-size:14px}.filters>*{max-width:100%;flex-grow:1}.pager button{padding:9px 12px}header{font-size:14px}}
+@media(max-width:405px){main{padding:15px 10px 40px}nav{gap:12px}article{padding:14px}.compare{gap:7px}th,td{padding:9px 5px;font-size:13px}}
+@media(max-width:640px){
+.scroll table,.scroll tbody{display:block}.scroll tr.positiveOnly td:nth-child(n+5),.scroll tr.skipOnly td:nth-child(3),.scroll tr.skipOnly td:nth-child(4){display:none}.scroll thead{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+.scroll tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:7px 14px;border-top:1px solid var(--line);padding:13px 0}
+.scroll td{display:flex;justify-content:space-between;align-items:baseline;font-size:13px;border:0;text-align:left;white-space:normal;padding:0}
+.scroll td:first-child{font-weight:650;font-size:14px}.scroll td:nth-child(2){justify-content:flex-end;color:var(--muted)}
+.scroll td:nth-child(2):after{content:' 条';white-space:pre}
+.scroll td:nth-child(n+3){display:grid;grid-template-columns:auto auto;column-gap:4px}
+.scroll td:nth-child(n+3):before{font-size:12px;color:var(--muted)}
+.scroll td:nth-child(3):before{content:'旧版正确'}.scroll td:nth-child(4):before{content:'新版正确'}
+.scroll td:nth-child(5):before{content:'旧版误记'}.scroll td:nth-child(6):before{content:'新版误记'}
+}
+@media(max-width:350px){.brand .muted{display:none}.badge{padding-inline:7px}.scroll td:nth-child(n+3){display:block}.scroll td:nth-child(n+3):before{display:block}}
+@media print{body{background:white;color:black}nav,.filters,.pager,#examples{display:none}.overview,.scroll{break-inside:avoid}article{padding:0;border:none}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="brand"><span class="logo"></span>简记账<span class="muted">/</span><span class="muted">版本验证</span></div><span class="badge">Android · 3.1.1 → 3.1.3</span></header>
+<h1>支付识别前后对比</h1>
+<p>逐笔对照同一批模拟交易。金额、收支和分类都对才算整笔正确。误记和商家名称单独统计。</p>
+<nav id="nav" aria-label="测试分组">
+<button data-view="pictures" aria-pressed="true">图片识别</button>
+<button data-view="text" aria-pressed="false">业务场景</button>
+<button data-view="sweep" aria-pressed="false">金额压力</button>
+<button data-view="pairs" aria-pressed="false">双读核对</button>
+</nav>
+<section aria-live="polite"><article>
+<div class="overview">
+<div id="lead"></div>
+<div><table aria-label="错误类型对比"><thead><tr><th>错误类型</th><th>3.1.1</th><th>3.1.3</th></tr></thead><tbody id="errors"></tbody></table></div>
+</div>
+<div class="groupnote" id="note"></div>
+</article></section>
+<section><article><div class="flex split"><div class="flex"><h2 id="heading">分组结果</h2><select id="grouping" aria-label="统计维度"><option value="default">按测试分组</option><option value="category">按收支与分类</option></select></div><small id="improve"></small></div>
+<div class="scroll"><table aria-label="分组表现"><thead><tr><th id="dimension">分组</th><th>样本</th><th>旧版整笔正确</th><th>新版整笔正确</th><th>旧版误记</th><th>新版误记</th></tr></thead><tbody id="breakdown"></tbody></table></div>
+<p id="firstRound"></p></article></section>
+<section id="examples"><article>
+<div class="flex split"><h2>逐条核对</h2><small id="count" aria-live="polite"></small></div>
+<div class="filters">
+<select id="kind" aria-label="按分组筛选样本"></select>
+<select id="verdict" aria-label="结果筛选">
+<option value="issues">新版仍有错误</option><option value="fixed">已修正</option><option value="regressed">新增错误</option><option value="all">全部结果</option>
+<option value="named">新版商家未命中</option></select>
+<input type="search" id="search" placeholder="搜商家、状态、样本编号" aria-label="搜索合成样本">
+</div>
+<div id="rows"></div>
+<div class="pager"><span id="page"></span><button id="prev">上一页</button><button id="next">下一页</button></div>
+</article></section>
+<!--FLOW-->
+<footer>所有样本均为合成数据。图片直接用 Android 绘制，再交给应用内的离线中文识别模型。分组包含同一界面的不同排版和同一文案的不同来源，不能据此估计真实支付的成功率。业务验证组、双读组、图片复验组和跨版式组在各自首次评估后参与了修复，最终成绩属于回归结果。耗时受模拟器环境影响，仅作单条诊断参考。</footer>
+</main>
+<script type="application/json" id="data"><!--RESULTS--></script>
+<script>
+'use strict'
+const {all,groups,labels,channels} = JSON.parse(document.getElementById('data').textContent)
+const $ = id => document.getElementById(id)
+const escapeHtml = v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')
+const pass = v=>v==='correct'||v==='skip'
+const nums = n=>n.toLocaleString('zh-CN')
+const percent = (x,n)=>n?(100*x/n).toFixed(1)+'%':'—'
+const rate = (x,n)=>n?nums(x)+' / '+nums(n):'—'
+const n = (a,k,v)=>a.reduce((t,r)=>t+Number(r[k]===v),0)
+const nameOf = x=>$('grouping').value==='category'?
+    (x.e.length?(x.e[1]==='1'?'收入 · ':'支出 · ')+x.e[2]:'应跳过'):x.ch==='image'?x.f:['pairs','sweep'].includes(x.g)?x.f:channels[x.ch]||x.ch
+const allViews = {pictures:['imageAudit','imageHoldout','imageSafety','imageLayout'],text:['discovery','holdout','independent'],sweep:['sweep'],pairs:['pairs']}
+const limits = {
+    pictures:'44 个模板各绘制 6 种图片。另用 20 个场景分别测试金额在前、深色右对齐和卡片内同行字段，共 9 种版式。使用 Android 17 模拟器。',
+    text:'涵盖应用页面、钱包与银行通知、账单行、截图读出的文字及两次识图结果的合并。此组直接提供文字。',
+    pairs:'模拟同一图片的两次识别。6 个交易场景各配 20 种第二读数，每对交换顺序再验一次，共 120 对。此组直接提供文字。',
+    sweep:'从 0.01 元到 999,999.99 元选取 160 个金额，每个金额测试 16 种应记写法和 16 种应拒写法。'
+}
+const errorList = ['missing','amount','direction','category','falsePositive']
+let selected = 'pictures', current = [], page = 0, limit = 12
+const row = (cells,tag='td',cls='')=>'<tr'+(cls?' class="'+cls+'"':'')+'>'+cells.map(t=>'<'+tag+'>'+t+'</'+tag+'>').join('')+'</tr>'
+const bar=(version,count,total,cls)=>'<div class="compare"><span>'+version+'</span><div class="rail"><i class="'+cls+'" style="width:'+percent(count,total)+'"></i></div><span>'+rate(count,total)+'</span></div>'
+const summary = a=>{
+    const positive=a.filter(x=>x.e.length).length
+    return {p:positive,n:a.length-positive,b:n(a,'v','correct'),a:n(a,'w','correct'),oldBad:n(a,'v','falsePositive'),bad:n(a,'w','falsePositive')}
+}
+function renderGroups(view) {
+    const names=[...new Set(current.map(nameOf))]
+    const byName=names.map(name=>[name,current.filter(r=>nameOf(r)===name)])
+    const byCategory=$('grouping').value==='category'
+    if(byCategory)byName.sort(([a,x],[b,y])=>a==='应跳过'?1:b==='应跳过'?-1:y.length-x.length)
+    $('dimension').textContent=byCategory?'收支与分类':view==='pictures'?'图片样式':view==='text'?'入口':view==='pairs'?'另一遍的证据':'金额写法'
+    $('breakdown').innerHTML=byName.map(([name,a])=>{
+        const t=summary(a)
+        return row([escapeHtml(name),nums(a.length),rate(t.b,t.p),'<strong>'+rate(t.a,t.p)+'</strong>',
+            rate(t.oldBad,t.n),'<span class="'+(t.bad?'warn':'')+'">'+rate(t.bad,t.n)+'</span>'],
+            'td',!t.n?'positiveOnly':!t.p?'skipOnly':'')
+    }).join('')
+    $('kind').innerHTML='<option value="">'+(byCategory?'全部分类':'全部分组')+'</option>'+names.map(k=>'<option>'+escapeHtml(k)+'</option>').join('')
+    $('kind').value=''
+}
+function renderView(view) {
+    selected=view
+    for(const b of $('nav').querySelectorAll('button'))b.setAttribute('aria-pressed',String(view===b.dataset.view))
+    current=all.filter(t=>allViews[view].includes(t.g))
+    const s=summary(current)
+    $('lead').innerHTML='<h2>整笔正确率</h2><strong class="big">'+percent(s.a,s.p)+'</strong><span class="'+(s.a>s.b?'up':'muted')+'">3.1.1 为 '+percent(s.b,s.p)+'　'+(s.a>s.b?'提升 ':'变化 ')+((s.a-s.b)*100/s.p).toFixed(1)+' 个百分点</span>'+
+        bar('3.1.1',s.b,s.p,'')+bar('3.1.3',s.a,s.p,'current')
+    $('errors').innerHTML=errorList.map(key=>{
+        const old=n(current,'v',key), now=n(current,'w',key)
+        return row([labels[key],nums(old),'<span class="bold '+(now?'warn':old?'up':'')+'">'+nums(now)+'</span>'])
+    }).join('')
+    const shop=current.filter(r=>r.e[3])
+    $('note').textContent='共 '+nums(current.length)+' 条，应记 '+nums(s.p)+' 条，应跳过 '+nums(s.n)+' 条。'+limits[view]+
+        (shop.length?' 商家逐字命中从 '+rate(shop.filter(r=>r.e[3]===r.b[3]).length,shop.length)+' 变为 '+rate(shop.filter(r=>r.e[3]===r.a[3]).length,shop.length)+'。':'')
+    const improved=current.filter(r=>!pass(r.v)&&pass(r.w)).length
+    const regressed=current.filter(r=>pass(r.v)&&!pass(r.w)).length
+    $('improve').textContent='修正 '+nums(improved)+' 条 · 新增错误 '+nums(regressed)+' 条'
+    renderGroups(view)
+    const f=current.filter(r=>r.first), proof=summary(f)
+    $('firstRound').textContent=f.length?'另备样例的首次复验覆盖 '+nums(f.length)+' 条。首轮整笔正确 '+rate(n(f,'first','correct'),proof.p)+'，误记 '+rate(n(f,'first','falsePositive'),proof.n)+'。后续回归整笔正确 '+rate(proof.a,proof.p)+'，误记 '+rate(proof.bad,proof.n)+'。':''
+    $('search').value=''
+    $('verdict').value=current.some(t=>!pass(t.w))?'issues':improved?'fixed':'all'
+    renderCases(0)
+}
+const direction = x=>x.length?((x[1]==='1'?'收入':'支出')+' ¥'+x[0]+' · '+x[2]+(x[3]?' · '+x[3]:'')):'跳过'
+const label = v=>'<span class="'+(pass(v)?'up':'warn')+'">'+labels[v]+'</span>'
+const field = (name,x)=>'<div class="cell data-row"><small>'+name+'</small>'+escapeHtml(x)+'</div>'
+const originalText = t=>(t||'').replaceAll('↵','\n')
+function details(t) {
+    const desc=t.ch==='paired'?'第二遍文字':t.ch==='notice'?'通知标题':'表头'
+    const q=field('合成输入',originalText(t.q))+(t.t?field(desc,originalText(t.t)):'')
+    const body=field('预期',direction(t.e))+field('3.1.1',direction(t.b))+field('3.1.3',direction(t.a))
+    const ocr=t.ch==='image'?field('旧版识图 · '+t.oldMs+' ms',t.oldOcr)+field('新版识图 · '+t.ms+' ms',t.ocr):''
+    return '<details><summary><span class="subject"><span class="identifier">'+escapeHtml(t.id)+'</span><strong>'+
+        escapeHtml(t.f)+'</strong><small>'+escapeHtml(t.e[3]||t.e[2]||'应跳过')+'</small></span>'+label(t.v)+
+        '<span class="arrow">→</span>'+label(t.w)+'<span class="chev" aria-hidden="true">⌄</span></summary>'+
+        '<div class="details"><div>'+field(escapeHtml(groups[t.g]),t.src||'未知来源')+q+'</div><div>'+body+
+        (t.first?field('首次复验',labels[t.first]):'')+'</div>'+ocr+'</div></details>'
+}
+function renderCases(next) {
+    const name=$('kind').value,k=$('verdict').value,term=$('search').value.trim().toLowerCase()
+    const visible=current.filter(t=>{
+        if(name&&name!==nameOf(t))return false
+        const match=k==='all'||k==='issues'&&!pass(t.w)||k==='fixed'&&!pass(t.v)&&pass(t.w)||
+            k==='regressed'&&pass(t.v)&&!pass(t.w)||k==='named'&&t.e[3]&&t.a[3]!==t.e[3]||
+            k==='v-'+t.v||k==='w-'+t.w
+        if(!match)return false
+        return !term||[t.id,t.q,t.t,t.src,t.f,t.ocr,t.oldOcr,...t.e,...t.b,...t.a].join(' ').toLowerCase().includes(term)
+    })
+    const pages=Math.ceil(visible.length/limit)
+    page=Math.min(Math.max(0,next),Math.max(0,pages-1))
+    $('count').textContent=nums(visible.length)+' 条匹配'
+    $('rows').innerHTML=visible.slice(page*limit,(page+1)*limit).map(details).join('')||'<p>当前条件下没有匹配的样本。</p>'
+    $('page').textContent=pages?'第 '+(page+1)+' / '+pages+' 页':''
+    $('prev').disabled=page===0
+    $('next').disabled=page+1>=pages
+}
+for (const key of ['v','w'])for (const value of errorList)
+    $('verdict').add(new Option((key==='v'?'旧版':'新版')+' · '+labels[value],key+'-'+value))
+for (const b of $('nav').querySelectorAll('button')) b.addEventListener('click',()=>renderView(b.dataset.view))
+$('grouping').addEventListener('input',()=>{renderGroups(selected);renderCases(0)})
+for (const id of ['kind','verdict','search'])$(id).addEventListener('input',()=>renderCases(0))
+for (const id of ['prev','next'])$(id).addEventListener('click',()=>{
+    renderCases(page+(id==='next'?1:-1))
+    $('examples').scrollIntoView({block:'start'})
+})
+if (!all.some(t=>t.ch==='image')) {
+    $('nav').querySelector('[data-view="pictures"]').hidden=true
+    selected='text'
+}
+renderView(selected)
+</script>
+</body>
+</html>

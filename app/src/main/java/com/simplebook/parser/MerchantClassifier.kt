@@ -27,17 +27,18 @@ internal object MerchantClassifier {
             "(?:交易|支付|消费|付款)商[户家](?=[：:]|$)|销售方名称|消费地点(?=[：:]|$)|" +
             "^商[户家](?!订单|编号|单号|号|类型|分类|类别|行业|优惠|服务|地址|详情|备注|收款|推荐)|" +
             "^Merchant(?:\\s*Name)?(?=\\s|[：:]|$)",
-        Field.PAYEE to "收款人(?:姓名|名称)?|收款方(?:名称|简称|全称)?|对方户名|交易对方|交易对象|付款对象|收款对象|付款给|支付给",
+        // “门店信息”也可能展示联系人或地址，和收款方一样只采纳有品牌或店铺证据的名称。
+        Field.PAYEE to "(?:门店|店铺)信息(?=[：:]|$)|收款人(?:姓名|名称)?|收款方(?:名称|简称|全称)?|对方户名|交易对方|交易对象|付款对象|收款对象|付款给|支付给",
         Field.ITEM to "(?:商品|产品|服务|项目|订单)(?:说明|名称|名|信息|描述|详情|明细|内容|标题)|" +
             "^(?:商品|产品)(?!总价|金额|折扣|价格|优惠|数量|推荐|类目|类别|分类)|(?:交易|消费|付款|支付)(?:说明|用途|内容|事由|项目)|" +
-            "缴费(?:项目|内容|单位|类型)|费用(?:类型|名称|项目)|交易摘要|^用途|^(?:Item|Product|Description)(?=\\s|[：:]|$)",
+            "缴费(?:项目|内容|单位|类型)|充值(?:项目|内容|类型)|费用(?:类型|名称|项目)|交易摘要|^用途|^(?:Item|Product|Description)(?=\\s|[：:]|$)",
         Field.MERCHANT_CATEGORY to "商[户家](?:类型|分类|类别|类目|行业)",
         Field.CATEGORY to "(?:交易|消费|账单|商品|支付)(?:类型|分类|类别|类目|行业)|^分类(?=[：:]|$)|" +
             "^Category(?=\\s|[：:]|$)"
     )
     private val labels = Regex(fields.joinToString("|") { "(" + it.second + ")" }, RegexOption.IGNORE_CASE)
     private val splitLabel = Regex("(?m)^(商户|商家|收款|商品|交易|消费|门店|店铺|账单|支付|付款|收单)\\s*\\n" +
-        "(名称|简称|全称|说明|描述|内容|类别|分类|类型|方式|渠道|机构|方|单位|时间|编号|单号)(?=[：:]|$)")
+        "(名称|简称|全称|说明|描述|内容|信息|类别|分类|类型|方式|渠道|机构|方|单位|时间|编号|单号)(?=[：:]|$)")
     private val adSection = Regex(
         "猜你喜欢|为[你您]推荐|相关推荐|商家推荐|支付有优惠|支付后有礼|支付有礼|更多优惠|推荐商品|商品推荐|热门推荐|再来一单|" +
             "领券中心|更多好货|你可能还喜欢|你可能感兴趣|继续逛逛|大家还在买|看了又看|好货推荐|精选推荐|为[你您]精选"
@@ -106,7 +107,7 @@ internal object MerchantClassifier {
             """微信用户|个人用户|手机尾号|更多服务|消费记录|^微信$|^未知$|^个人$|^外卖$|^其他$|^商[家户]$|^店铺$"""
     )
     private val longNumber = Regex("""(?<!\d)(?!12306(?!\d))\d{4}""")
-    private val unlabelledMetadata = Regex("单号|流水|编号|卡号|尾号|账号|地址|时间|手机号码?|联系人|物流|验证码|配送至|送达至|支付方式|付款方式")
+    private val unlabelledMetadata = Regex("单号|流水|编号|卡号|尾号|账号|地址|时间|手机号码?|联系人|联系电话|[路街巷弄][0-9]+号|物流|验证码|配送至|送达至|支付方式|付款方式")
     private val literal = mapOf(
         "交通" to "交通", "出行" to "交通", "交通运输" to "交通", "汽车服务" to "交通",
         "通讯" to "通讯", "通信" to "通讯", "流量" to "通讯", "电话通讯" to "通讯", "手机通讯" to "通讯",
@@ -165,7 +166,7 @@ internal object MerchantClassifier {
             val clean = (target ?: text).replace(decoration, "").tidy().replaceFirst(channelPrefix, "").tidy()
             if (clean.length < 2 || clean.startsWith('*') || clean.startsWith('＊') ||
                 irrelevant.containsMatchIn(clean) || processor.containsMatchIn(clean)) return
-            if (field == Field.TITLE && (unlabelledMetadata.containsMatchIn(clean) ||
+            if ((field == Field.TITLE || field == Field.PAYEE) && (unlabelledMetadata.containsMatchIn(clean) ||
                 clean.endsWith("券") && !clean.endsWith("点券"))) return
             add(Entry(if (target != null) Field.PAYEE else field, clean))
         }
@@ -285,9 +286,40 @@ internal object MerchantClassifier {
         return Purchase(merchant, "其他", false, "未知")
     }
 
+    // 部分支付宝自动扣款的商家只在金额上方出现，第二处证据为同名的扣款服务或商品。
+    // 未知的短昵称、个人转账、孤立标题、账号和被遮挡的值一律不提升为店名。
+    private val debit = Regex("""[-−][¥￥]?\d{1,6}\.\d{2}""")
+    private val subscription = Regex("""(?:自动扣款|自动续费|免密扣款|协议扣款)(?:支付)?成功""")
+    private val privateBill = Regex("""转账|红包|个人收款|收款码|收钱码|转给|已退款|退款中|代付|信用卡还款""")
+    private val shortName = Regex("""[a-zA-Z一-龥][a-zA-Z一-龥0-9·]{1,19}""")
+    private val serviceName = Regex("""(?m)^(?:商品说明|扣款项目|扣款服务|自动扣款服务|自动续费服务|服务名称)[ \t：:]*\n?[ \t]*([^\n]{2,96})$""")
+
+    private fun subscriptionMerchant(raw: String): String? {
+        if (!subscription.containsMatchIn(raw) || privateBill.containsMatchIn(raw) ||
+            "付款方式" !in raw && "支付方式" !in raw ||
+            "支付时间" !in raw && "扣款时间" !in raw && "交易时间" !in raw) return null
+        val rows = raw.lines()
+        val i = rows.indices.singleOrNull { debit.matches(rows[it]) } ?: return null
+        if (i !in 1..7 || !subscription.containsMatchIn(rows.getOrNull(i + 1).orEmpty())) return null
+        val name = rows[i - 1]
+        if (!shortName.matches(name) || isGeneric(name) || notName.containsMatchIn(name) ||
+            labels.containsMatchIn(name) || irrelevant.containsMatchIn(name) ||
+            name in setOf("会员","月卡","年卡","服务","自动续费","普通会员","连续包月","视频会员","音乐会员","会员服务")) return null
+        if (serviceName.findAll(raw).none { it.groupValues[1].startsWith(name) }) return null
+        return name
+    }
+
     fun infer(raw: String, source: String, group: Boolean = false): Purchase {
-        val rows = entries(raw)
-        return resolve(rows, source, bestMerchant(rows), group)
+        // 微信先用后付把支付产品名放在商家位置。状态栏、收单机构和账单服务区
+        // 可能混入其他应用或推荐内容。只接收详情正文中明确标注的分类证据。
+        val deferred = source == "微信" && "先用后付" in raw && "当前状态" in raw
+        val rows = if (deferred) {
+            val body = raw.substringAfter("当前状态").substringBefore("\n账单服务")
+            entries(body).filter { it.field != Field.TITLE && it.key != "先用后付" }
+        } else entries(raw)
+        val merchant = bestMerchant(rows) ?: if (source == "支付宝" && rows.none { it.nameScore() > 0 })
+            subscriptionMerchant(raw) else null
+        return resolve(rows, source, merchant, group)
     }
 
     fun extract(raw: String): String? = bestMerchant(entries(raw))

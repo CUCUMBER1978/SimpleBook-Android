@@ -36,7 +36,7 @@ object PaymentParser {
     )
     private const val STATE_END = """(?!时间|日期|示例|教程|截图|提醒设置)"""
     private val expense = Regex(
-        """(?:(?:支付|付款)(?:已)?(?:成功|完成)|(?:交易|扣款|扣费|消费|转账|缴费|代扣|代付|转出|续费)(?:已)?成功|""" +
+        """(?:(?:支付|付款|缴费)(?:已)?(?:成功|完成)|(?:交易|扣款|扣费|消费|转账|代扣|代付|转出|续费)(?:已)?成功|""" +
         """(?:话费|流量|宽带|手机|电费|水费|燃气费|交通卡)充值成功|已(?:成功)?(?:转账|扣款|扣费|缴费)(?!金额)|""" +
         """${TransactionRules.sentPacket.pattern}|${paidSummary.pattern})$STATE_END""",
         RegexOption.MULTILINE
@@ -46,6 +46,8 @@ object PaymentParser {
     )
     private val group = Regex("拼单成功|拼团成功|成团成功|已成团")
     private val reject = Regex(
+        """(?:支付|付款|本笔|本次|扣款|实付|消费|交易|到账)金额[：: ]*(?:已隐藏|已遮挡|币值隐藏|[*＊]{2,})|已全额退还|""" +
+            """^(?:(?:当前|支付|付款|交易|订单)状态[：: ]*)?(?:撤销|已关闭|已取消|已超时|已失效|已作废|失败)$|""" +
         """聊天记录|按住说话|发送消息|发消息|发送给朋友|聊天详情|对方正在输入|通讯录|密码|验证码|验证身份|安全验证|银行卡号|付款码|收款码""" +
         """|(?:支付|付款|扣款|扣费|交易|消费|订单|拼单|拼团|转账|收款|退款)(?:已)?(?:失败|关闭|取消|撤销|超时|未成功)""" +
         """|已取消|已撤销|已(?:退款|退费)(?!成功|到账)|(?:待|未|去|立即|确认|等待)(?:支付|付款|扣款|扣费)|未(?:拼单|成团|拼团|交易|消费|退款|转账|收款)""" +
@@ -56,8 +58,8 @@ object PaymentParser {
         """|^(?:交易记录|转账记录|交易列表|账单列表|历史账单|全部账单|订单列表|全部订单|历史订单|历史交易)$""",
         RegexOption.MULTILINE
     )
-    private val promo = Regex("优惠|立减|已省|共省|原价|奖励|返现|抵扣|积分|运费|红包抵|可领|领红包|红包已领取|红包奖励|赚取|返券|可得|补贴|节省|折扣|满减|减免|手续费|余额|券后|拼单价|单买价|商品总价|订单金额|订单总额|应付|服务费")
-    private val paid = Regex("实付(?:款|金额|总额|合计)?|实际(?:付款|支付|扣款)(?:金额)?|已(?:支付|付款|扣款)金额")
+    private val promo = Regex("优惠|立减|已省|共省|原价|奖励|返现|抵扣|积分|运费|红包抵|可领|领红包|红包已领取|红包奖励|赚取|返券|可得|补贴|节省|折扣|满减|减免|手续费|余额|券后|拼单价|单买价|商品总价|订单金额|订单总额|订单总价|应付|应支付|应付款|服务费|额度|累计|已减|券面额|赠送|返还积分|优惠后预计|预计扣|仅需支付|待付|抵用券|代金券|现金券|原支付|原付款|原实付|限额|商品总额|商品金额|开票|发票金额|发票的金额|每期|每笔最多|票面金额|约合|折合|总费用|分期金额")
+    private val paid = Regex("实付(?:款(?:金额)?|金额|总额|合计)?|实际(?:付款|支付|扣款|扣费)(?:金额)?|(?:支付|付款)合计|已(?:支付|付款|扣款)金额")
     private val netIn = Regex("""(?:实际(?:到账|收款|入账)|实收)(?:金额)?""")
     private val refundCash = Regex("""(?:实退(?:现金)?|实际(?:退款|退回|退还|退费)|现金退款|退回现金|用户退款)(?:金额)?""")
     private val refundLabel = Regex("""(?:本次)?(?:退款|退回|退还|退费|已退)金额""")
@@ -67,7 +69,7 @@ object PaymentParser {
         """(?:支付|付款|扣款|扣费|消费|交易|转账|转出|代扣|缴费|充值|红包总?|工资|薪资)金额"""
     )
     private const val NUM = """(?:\d{1,3},\d{3}|\d{1,6})(?:\.\d{1,2})?"""
-    private val money = Regex("""[¥￥]\s*[+−-]?\s*($NUM)(?![\d.,])|(?<![\d.,])($NUM)\s*元""")
+    private val money = Regex("""[¥￥]\s*[+−-]?\s*($NUM)(?![\d.,a-zA-Z])|(?<![\d.,a-zA-Z])($NUM)\s*元""")
     private val bare = Regex("""[+−-]?((?:\d{1,3},\d{3}|\d{1,6})\.\d{2})""")
     private val labelledNumber = Regex("""[+−-]?($NUM)""")
     private val detailPage = Regex("交易详情|交易明细|账单详情|付款详情|支付详情|消费详情|收款详情|退款详情|转账详情")
@@ -111,7 +113,8 @@ object PaymentParser {
         return listOfNotNull(
             if (pkg == "com.tencent.mm") "wx" else if (pkg == "com.eg.android.AlipayGphone") "ali" else "other",
             if (raw.isBlank()) "empty" else null,
-            if (rejected(raw)) "excluded" else null,
+            if (rejected(raw,pkg)) "excluded" else null,
+            if (pkg == "com.tencent.mm" && "先用后付" in raw) settlementIssue(raw) else null,
             if (notOut.containsMatchIn(raw)) "not-out" else null,
             if (expense.containsMatchIn(raw)) "paid" else null,
             if (income.containsMatchIn(raw)) "income" else null,
@@ -146,6 +149,7 @@ object PaymentParser {
     // 某些 WebView 会上报很长的空白段，先折叠，避免跨行金额拼接规则反复回溯。
     private fun basicText(text: String) = text.take(8000)
         .replace(invisible, "").replace('\r','\n').replace('\u00a0', ' ').replace('\u3000', ' ')
+        .replace('\u202f', ' ').replace('\u2009', ' ')
         .replace(repeatedSpaces) { if ('\n' in it.value) "\n" else " " }
         .replace(fullDigits) { ('0' + (it.value[0] - '０')).toString() }
         .replace('，',',').replace('．','.').replace('＋','+').replace('－','-')
@@ -153,14 +157,19 @@ object PaymentParser {
         .replace("入帐", "入账").replace("帐户", "账户")
 
     // 历史判定只用于实时入账。状态栏时钟、订单创建时间和主动导入截图不受影响。
+    private val cnClock = Regex("""(\d{1,2})\s*时\s*(\d{1,2})\s*分(?:\s*(\d{1,2})\s*秒)?""")
     private val resultTime = Regex(
         """(?<!预计)(?<!计划)(?<!预约)(?:支付|付款|交易|转账|扣款|扣费|缴费|收款|收钱|到账|入账|退款|退回|退还|退费|完成)(?:成功)?(?:时间|日期)\s*[：:]?\s*""" +
-        """(?:(?:(20\d{2})\s*[-./年]\s*)?(\d{1,2})\s*[-./月]\s*(\d{1,2})(?:\s*日)?|([今昨前]天))""" +
+        """(?:(?:(20\d{2})\s*[-./年]\s*)?(\d{1,2})\s*[-./月]\s*(\d{1,2})(?:\s*日)?|([今昨前][天日]))""" +
         """(?:\s*(\d{1,2})\s*[：:]\s*(\d{2})(?:\s*[：:]\s*(\d{2}))?)?(?!\d|[：:]|\s*\d{1,2}\s*[：:])"""
     )
     fun isHistoricalResult(text: String, now: Long = System.currentTimeMillis()): Boolean {
         if ('时' !in text && '日' !in text) return false
-        val times = resultTime.findAll(basicText(text)).mapNotNull { match ->
+        val normalized = basicText(text).replace(cnClock) {
+            val (h, m, s) = it.destructured
+            h + ":" + m.padStart(2, '0') + if (s.isBlank()) "" else ":" + s.padStart(2, '0')
+        }
+        val times = resultTime.findAll(normalized).mapNotNull { match ->
             val parts = match.groupValues
             val date = GregorianCalendar().apply {
                 isLenient = false
@@ -170,8 +179,8 @@ object PaymentParser {
                     clear()
                     set(year, parts[2].toInt() - 1, parts[3].toInt())
                 } else {
-                    if (parts[4] == "昨天") add(Calendar.DAY_OF_MONTH, -1)
-                    if (parts[4] == "前天") add(Calendar.DAY_OF_MONTH, -2)
+                    if (parts[4].startsWith("昨")) add(Calendar.DAY_OF_MONTH, -1)
+                    if (parts[4].startsWith("前")) add(Calendar.DAY_OF_MONTH, -2)
                 }
                 // 缺失精度按该日期或分钟的最后一秒判断，避免误排除临近午夜的当前交易。
                 set(Calendar.HOUR_OF_DAY, parts[5].toIntOrNull() ?: 23)
@@ -193,17 +202,25 @@ object PaymentParser {
 
     // 在窗口高频刷新时复用正则。仅修复有上下文的 OCR 错字与数字分隔符。
     private val corrections = listOf(
-        Regex("""(?m)^(?:当前状态|支付状态|交易状态|订单状态)[ \t：:]*\n?[ \t]*(已付款|已支付|已扣款|已收款|已收钱)[ \t]*$""") to "$1",
+        Regex("""(?m)^(?:当前状态|支付状态|付款状态|交易状态|订单状态|扣款状态)[ \t：:]*\n?[ \t]*(已付款|已支付|已扣款|已收款|已收钱)[ \t]*$""") to "$1",
         Regex("""(?m)^((?:交易类型|交易分类|账单分类)[ \t：:]*\n?[ \t]*)收款码收款[ \t]*$""") to "$1二维码收款",
+        Regex("""(?m)^(支付|付款|扣款|缴费)(?:结果|状态)[ \t：:]*\n?[ \t]*(?:成功|已完成)[ \t]*$""") to "$1成功",
+        Regex("""(?m)^交易(?:状态|结果)[ \t：:]*\n?[ \t]*(成功|已完成)[ \t]*$""") to "交易$1",
         // 部分支付控件将单笔回执拼成一行。仅在字段边界拆行，不拆金额中的千分位。
+        Regex("""[ \t]*[｜|][ \t]*(?=(?:实付|实际|支付|交易|付款|收款|商家|商户|商品|门店|店铺|订单|已优惠|优惠|立减|金额|当前状态))""") to "\n",
         Regex("""(?<=[功成款账付元0-9])[,；;][ \t]*(?=(?:实付(?:金额)?|实际支付|交易金额|付款金额|收款金额|收款方|商户名称|商家名称|商品说明|商品名称|交易分类|交易类型|交易单号|支付方式|付款方式|交易时间|支付时间|已优惠|优惠|立减)[：: \t¥￥0-9])""") to "\n",
+        // 商家值以汉字结束时，后续用逗号分开的实付字段仍属于同一份回执。
+        Regex("""(?m)^((?:商[户家](?:名称|全称|简称)?|门店名称|店铺名称|收款方|收款商户)[ \t：:]+[^,;；\n]{1,48})[,;；][ \t]*(?=(?:实付|实际(?:付款|支付|扣款)|支付金额|交易金额|付款金额|已优惠|优惠|支付方式|付款方式))""") to "$1\n",
         Regex("""(?m)^((?:商户名称|商家名称|门店名称|店铺名称|收款商户|收款方)[ \t：:]*[^\s¥￥,：:]{2,40})[ \t]+([¥￥]\d{1,6}(?:\.\d{1,2})?元?)[ \t]*$""") to "$1\n$2",
+        Regex("""(?<![\d.,])(\d{1,3})(?:[ \t]+,?[ \t]*|,[ \t]+)(\d{3}\.\d{1,2})(?![\d.,])""") to "$1,$2",
         Regex("""(?<![\d.,])(\d{1,6})[ \t]*,[ \t]*(\d{2})(?![\d.,])""") to "$1.$2",
         Regex("""(?<=\d)[ \t]*[·•。∙⋅][ \t]*(?=\d{2}(?!\d))""") to ".",
         Regex("""(?m)^\s*[Y￥¥羊]\s*(?=\d{1,6}\.\d{2}(?!\d))""") to "¥",
         Regex("""(?m)^([¥￥]?\d{1,6})\s*[.,]\s*(\d)\s+(\d)(?=元?\s*$)""") to "$1.$2$3",
         Regex("""(\d)\s*\.\s*(\d{1,2})""") to "$1.$2",
-        Regex("""人民币\s*(?=\d)""") to "¥",
+        Regex("""(?m)(\d{1,6}\.\d)[ \t]+(\d)(?=[ \t]*元?[ \t]*$)""") to "$1$2",
+        Regex("""(?i)(?<![a-z])(?:人民币|CNY|RMB)[ \t]*[¥￥]?[ \t]*(?=[+−-]?\d)""") to "¥",
+        Regex("""(?i)(?<=\d)[ \t]*(?:人民币|CNY|RMB)(?![a-z])""") to "元",
         Regex("""([¥￥])\s*([+−-]?)\s*(\d)""") to "$1$2$3",
         Regex("""(?m)^([+−-])\s+(?=[¥￥]?\d{1,6}\.\d{2}(?!\d))""") to "$1",
         Regex("""(\d)\s+元""") to "$1元",
@@ -325,24 +342,80 @@ object PaymentParser {
             .withTransferPurpose(raw)
     }
 
-    private fun rejected(raw: String) = reject.containsMatchIn(raw) || TransactionRules.exclude(raw)
+    // 已有交易状态时，附言里的条件句既不能证明付款，也不能凭空取消付款。
+    private val inlineNote = Regex("""(?m)^(?:付款|支付|商家|商户|交易|订单|收款|转账|汇款)?(?:附言|备注(?:信息)?)[：:][^\n]+$""")
+    // 微信“先用后付”有两种页面。下单和签约不代表付款；只有最终扣了款的单笔
+    // 钱包明细才是支出。要求支付成功状态、时间、负号、渠道和凭证字段同时存在。
+    private val postedStatus = Regex("""(?m)^当前状态[ \t:：]*\n?[ \t]*(?:支付|付款|扣款|扣费)成功$""")
+    private val postedGoods = Regex("""(?m)^商品(?:说明|名称)?[ \t:：]*\n?[ \t]*先用后付(?:$|[ \t:：])""")
+    private val postedDebit = Regex("""(?m)^[−-][¥￥]?\d{1,6}\.\d{2}$""")
+    private val postedMethod = Regex("""(?m)^(?:支付|付款)方式[ \t:：]*\n?[ \t]*[^\n]{2,35}$""")
+    private val postedProof = Regex("""(?m)^(收单机构|交易单号|商户单号|账单服务)(?:[ \t:：]|$)""")
+    private val laterRisk = Regex("""(?:尚未|还未|未|待|将于|预计|计划|等待|无需|暂不|免于|免)(?:自动)?(?:支付|付款|结算|扣费|扣款)|待确认|待收货|待发货|尚未收货|确认收货|将自动|待还款|未还款|预授权|下单成功|拼单成功|签约成功|免密开通|免密支付开通|免密协议|未完成|无需付款|退款成功|已退回|付款码|确认支付|确认付款|货到付款|0元下单""")
+
+    private fun settlementIssue(raw: String): String? {
+        if (laterRisk.containsMatchIn(raw)) return "pending"
+        if (!postedStatus.containsMatchIn(raw)) return "no-state"
+        if (WalletHistory.debitStamp(raw) == null) return "no-time"
+        if (!postedMethod.containsMatchIn(raw)) return "no-method"
+        if (postedDebit.findAll(raw).count() != 1) return "debits"
+        val proof = postedProof.findAll(raw).map { it.groupValues[1] }.toSet()
+        if (proof.size < 2) return "no-receipt"
+        val lines = raw.lines()
+        val i = lines.indexOfFirst { postedDebit.matches(it) }
+        if (i !in 1..7 || lines.getOrNull(i + 1)?.startsWith("当前状态") != true) return "order"
+        val detail = lines.drop(i + 2).joinToString("\n")
+        if (!postedGoods.containsMatchIn(detail)) return "no-item"
+        // 顶部商家图标有时被 OCR 当成一个字。仍需同时出现收单机构和账单服务。
+        if (lines.take(i).none { "先用后付" in it } &&
+            ("收单机构" !in proof || "账单服务" !in proof || lines[i-1].length > 1)) return "no-title"
+        return null
+    }
+
+    private fun settledLater(pkg: String, raw: String) =
+        pkg == "com.tencent.mm" && "先用后付" in raw && settlementIssue(raw) == null
+
+    // 先用后付的商品字段不能单独证明扣款。仅允许同图已确认的标题印证另一遍漏读的标题。
+    // 两遍都要读到同一个负数、有效支付时刻、收单机构和账单服务，再按原规则检查整页。
+    internal fun pairedSettlement(pkg: String, text: String, peer: String): PaymentInfo? {
+        if (pkg != "com.tencent.mm" || "先用后付" !in text || "先用后付" !in peer) return null
+        val raw = normalize(text)
+        val proof = normalize(peer)
+        if (settlementIssue(raw) != "no-title" || !settledLater(pkg, proof) ||
+            listOf("收单机构","账单服务").any { it !in raw.lines() || it !in proof.lines() }) return null
+        val here = postedDebit.findAll(raw).singleOrNull() ?: return null
+        val there = postedDebit.findAll(proof).singleOrNull() ?: return null
+        if (here.value != there.value || proof.substring(0, there.range.first).trimEnd().substringAfterLast('\n') != "先用后付" ||
+            WalletHistory.debitStamp(raw) != WalletHistory.debitStamp(proof)) return null
+        val at = here.range.first
+        return parseScreen(pkg, raw.replaceRange(at, at, "先用后付\n"))
+    }
+
+    private fun rejected(raw: String, pkg: String = ""): Boolean {
+        val evidence = if ("备注" in raw || "附言" in raw) raw.replace(inlineNote, "") else raw
+        // 仅略过这个产品名本身，其他失败、待扣、退款、外币等排除规则继续生效。
+        val checked = if (settledLater(pkg, evidence)) evidence.replace("先用后付", "") else evidence
+        return reject.containsMatchIn(checked) || TransactionRules.exclude(evidence)
+    }
 
     fun resultHint(pkg: String, text: String): Boolean {
         if (pkg !in sources && pkg != "screenshot") return false
         val raw = summary(normalize(text))
-        if (rejected(raw)) return false
+        if (rejected(raw,pkg)) return false
         if (isReturn(raw) || income.containsMatchIn(raw) && TransactionRules.inbound.containsMatchIn(raw)) return true
         if (transferOnly(pkg) && (outgoingPage(raw) || transferDetails.containsMatchIn(raw))) {
             return !notOut.containsMatchIn(raw)
         }
         if ("红包" in raw && raw.lines().any { personalPacket.containsMatchIn(it) || plusValue.matches(it) }) return true
-        return expense.containsMatchIn(raw) || income.containsMatchIn(raw) || group.containsMatchIn(raw)
+        return expense.containsMatchIn(raw) || income.containsMatchIn(raw) || group.containsMatchIn(raw) || completedWithAmount(raw)
     }
 
     // OCR 可能一并漏掉货币符号和金额的首位。只有独立一行的纯数字需要这个额外检查。
+    // 跟金额解析使用相同的小数分隔规则。不能让 48,19 绕过无单位金额的双读校验。
+    private val decimalComma = Regex("""(?<=\d)[ \t]*,[ \t]*(?=\d{2}$)""")
     internal fun hasBareAmount(text: String, amount: Double): Boolean =
         basicText(text).lineSequence().any { line ->
-            bare.matchEntire(line.trim())?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull() == amount
+            bare.matchEntire(line.trim().replace(decimalComma, "."))?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull() == amount
         }
 
     // 仅用于用户主动选图核对和两轮 OCR 金额比对，不能凭此直接记账。
@@ -372,9 +445,19 @@ object PaymentParser {
 
     private val packetIncome = Regex("收款成功|退款成功|退款到账")
     private val incomingParty = Regex("""向(?:你|您|我)转账|转账给(?:你|您|我)|已存入零钱""")
-    private val neutralStatus = Regex("""交易(?:已)?成功|转账(?:已)?成功""")
+    private val neutralStatus = Regex("""交易(?:已)?(?:成功|完成)|转账(?:已)?成功""")
+    private val dealComplete = Regex("""^交易已?完成$""", RegexOption.MULTILINE)
+    // 钱包/储值卡充值不入账。裸“充值成功”要同时有具体缴费商品和本次实付证据。
+    private val rechargeGoods = Regex(
+        """(?m)^(?:商品(?:说明|名称|信息)?|缴费项目|充值(?:项目|类型|内容))[ \t:：]*\n?[ \t]*(?:\d{1,4}元)?""" +
+            """(?:手机|移动|联通|电信|中国移动|中国联通|中国电信)?(?:话费|流量|宽带|电费|水费|燃气费|公交卡|交通卡)(?:充值|缴费|续费)?$"""
+    )
+    private val rechargeStatus = Regex("""^充值(?:已)?成功$""")
+    // “交易完成”也可能只说明已经收货。仅与本笔实付或到账字段同屏时才认定资金方向。
+    private fun completedWithAmount(raw: String) = dealComplete.containsMatchIn(raw) &&
+        (paid.containsMatchIn(raw) || incomingLabel.containsMatchIn(raw))
     private val refundStatus = Regex("""(?:${TransactionRules.refund.pattern})$STATE_END""")
-    private val freeTextField = Regex("""^(?:商品(?:说明|名称|信息|详情|描述|标题)?|项目名称|服务名称|(?:交易|订单|付款|转账|汇款|收款|支付)?备注|(?:转账|汇款)(?:说明|用途|附言|事由)|商[家户](?:全称|名称|简称)|店铺名称|门店名称|收款方|交易对方)(?:[ \t：:]|$)""")
+    private val freeTextField = Regex("""^(?:商品(?:说明|名称|信息|详情|描述|标题)?|项目名称|服务名称|(?:商家|商户|交易|订单|付款|转账|汇款|收款|支付)?(?:备注(?:信息)?|附言)|(?:转账|汇款)(?:说明|用途|附言|事由)|商[家户](?:全称|名称|简称|信息)?|(?:店铺|门店)(?:名称|信息)|收款(?:方|人(?:姓名|名称)?|商家|单位|商户)|付款人(?:姓名|名称)?|交易对方)(?:[ \t：:]|$)""")
 
     // 备注、商品标题和店名可能含有“收款成功”“退款成功”等字样。保留这些文字用于
     // 已确认交易的分类，但它们不能独立证明状态、金额或方向。保留行号供金额定位。
@@ -400,7 +483,7 @@ object PaymentParser {
     internal fun inspect(pkg: String, windowText: String): Result {
         val source = sources[pkg] ?: if (pkg == "screenshot") "截图导入" else return blocked
         val full = summary(normalize(windowText))
-        if (rejected(full)) return blocked
+        if (rejected(full,pkg)) return blocked
         if (full.isBlank()) return incomplete
         val originalLines = full.lines()
         if (originalLines.size > 100) return blocked
@@ -435,10 +518,12 @@ object PaymentParser {
         // 商品名和备注中可能引用“支付成功”“收款成功”。这些文字不证明成交。
         fun stateLine(i: Int): Boolean = !descriptive.containsMatchIn(lines[i]) &&
             !descriptionLabel.matches(lines.getOrNull(i - 1).orEmpty())
+        val completed = completedWithAmount(raw)
         val groups = lines.indices.filter { stateLine(it) && group.containsMatchIn(lines[it]) }
         val states = lines.indices.filter { i ->
             val line = lines[i]
-            stateLine(i) && !TransactionRules.promotion(line) && (expense.containsMatchIn(line) || income.containsMatchIn(line))
+            stateLine(i) && !TransactionRules.promotion(line) && (expense.containsMatchIn(line) || income.containsMatchIn(line) ||
+                completed && dealComplete.matches(line))
         }
         // 同一标题可能由父、子节点重复上报，也可能紧跟“您已成功支付…”的单笔摘要。
         if (groups.size > 1 || states.size > 2) return blocked
@@ -451,7 +536,9 @@ object PaymentParser {
                 ("已存入" in next || next == "已到账") && title != next && !expense.containsMatchIn(next)
             if (!purchaseSummary && !receiptSummary) return blocked
         }
-        val index = states.firstOrNull() ?: groups.firstOrNull() ?: return incomplete
+        val recharge = if (states.isEmpty() && groups.isEmpty() && paid.containsMatchIn(raw) && rechargeGoods.containsMatchIn(full))
+            lines.indices.singleOrNull { rechargeStatus.matches(lines[it]) } else null
+        val index = states.firstOrNull() ?: groups.firstOrNull() ?: recharge ?: return incomplete
         val status = lines[index]
         val posting = income.find(status)?.value
         val posted = posting == "已入账" || posting == "入账成功"
@@ -470,11 +557,12 @@ object PaymentParser {
         val amount = candidates.filter { it.priority == rank }.map { it.value }.distinct().singleOrNull() ?: return blocked
         val signs = candidates.mapNotNull { it.sign }.distinct()
         // 普通标签不足以消除主金额冲突。只有明确的实付、实收等字段才能压过无符号的标价。
+        if (recharge != null && rank < 4) return blocked
         if (signs.size > 1 || (signs.isNotEmpty() || rank < 4) && candidates.any { it.value != amount }) return blocked
         val sign = signs.singleOrNull()
         val inboundRole = sign == '+' || TransactionRules.revenue.containsMatchIn(raw)
         val credit = inboundRole || incomingLabel.containsMatchIn(raw)
-        val debit = sign == '-' || TransactionRules.spending.containsMatchIn(raw) || TransactionRules.outbound.containsMatchIn(raw) ||
+        val debit = sign == '-' || completed && paid.containsMatchIn(raw) || TransactionRules.spending.containsMatchIn(raw) || TransactionRules.outbound.containsMatchIn(raw) ||
             posted && TransactionRules.debitPosting.containsMatchIn(raw)
         val transfer = "转账" in status || TransactionRules.transfer.containsMatchIn(full)
         // “到账金额”也会出现在付款人的转账结果页。仅凭这一字段不能翻转方向。
@@ -503,6 +591,7 @@ object PaymentParser {
 
     // 原订单金额、退款标价、优惠券退回和实际退给用户的钱可能都不相同。
     // 只在确认退款结束后提取本次实退。转账和红包退回还要有退给本人的证据。
+    private val priorCash = Regex("""^(?:历史|累计|之前|上次|上笔|前次|此前|已退总|商品实付|原支付|原实付|原付款|原交易|原消费)(?:实际)?(?:退款|退还|退回|支付|实付)?(?:金额|总额|合计)""")
     private val refundOriginal = Regex("""(?:原(?:订单|支付|付款|交易|转账|实付)|订单总额|订单金额|商品总价|实付|实际支付|支付金额|付款金额|消费金额|已支付金额|累计退款|已退总额)""")
     private val voucherRefund = Regex("""(?:优惠券?|代金券|红包抵扣|抵用券|积分|立减|补贴)(?:已)?(?:退款|退回|退还|金额)|(?:退回|退还|退款)(?:优惠券?|代金券|抵用券|积分)""")
     private val refundPending = Regex("""待(?:对方|商家|卖家|买家)?确认|待收款|确认收款|退款申请(?!时间)|申请退款(?!时间)|退款进度查询|退回中|将(?:会)?(?:原路)?退(?:回|还)|未领取的红包""")
@@ -512,7 +601,7 @@ object PaymentParser {
             TransactionRules.spending.containsMatchIn(raw) || TransactionRules.outbound.containsMatchIn(raw)) return blocked
         if (returned && !TransactionRules.returnToMe.containsMatchIn(raw) &&
             !refundStatus.containsMatchIn(raw) && lines.none { plusValue.matches(it) }) return blocked
-        if (originalStatus.containsMatchIn(raw) && !refundLabel.containsMatchIn(raw) &&
+        if (originalStatus.containsMatchIn(raw) && !refundLabel.containsMatchIn(raw) && !netIn.containsMatchIn(raw) &&
             !refundCash.containsMatchIn(raw) && lines.none { plusValue.matches(it) }) return blocked
         val states = lines.indices.filter { i ->
             val line = lines[i]
@@ -580,14 +669,18 @@ object PaymentParser {
 
     private data class Amount(val priority: Int, val value: Double, val sign: Char?)
     private val amountPrefix = Regex("""^[：:]?\s*[+−¥￥\d-]""")
+    private val fundingPart = Regex("""^(?:银行卡|储蓄卡|借记卡|信用卡|花呗|白条|(?:账户)?余额|零钱通?)(?:支付|付款|扣款)(?:金额|部分)?(?:[：:￥¥\d ]|$)""")
     private val amountUnit = Regex("""^[：:\s]*(?:[（(](?:人民币|元|含运费)[）)])?[：:\s]*""")
-    private val amountTail = Regex("""含运费|已优惠|共优惠|优惠|已省|共省|立减|原价|节省|补贴|减免|返现|红包抵扣|手续费|服务费|账户余额|可用余额""")
-    private val descriptive = Regex("""^(?:商品(?:说明|名称|信息|详情|描述|标题|[：:])|项目名称|服务名称|商户(?:全称|名称|简称)|店铺名称|(?:交易|订单|付款|转账|收款|支付)?备注|(?:转账|汇款)(?:说明|用途|附言|事由)|原支付金额|原交易金额|原订单金额|原付款金额)""")
+    private val amountTail = Regex("""含运费|已优惠|共优惠|优惠|已省|共省|立减|原价|节省|补贴|减免|返现|红包抵扣|手续费|服务费|账户余额|可用余额|可用额度|已减|已节省""")
+    private val descriptive = Regex("""^(?:商品(?:说明|名称|信息|详情|描述|标题|[：:])|项目名称|服务名称|商户(?:全称|名称|简称)|店铺名称|(?:交易|订单|付款|转账|收款|支付)?备注|(?:转账|汇款)(?:说明|用途|附言|事由)|原支付金额|原交易金额|原订单金额|原付款金额|附言|备注信息)""")
     private val descriptionLabel = Regex("""^(?:商品(?:说明|名称|信息|详情|描述|标题)?|项目名称|服务名称|(?:交易|订单|付款|转账|收款|支付)?备注|(?:转账|汇款)(?:说明|用途|附言|事由))[：:]?$""")
     private val shopField = Regex("""^(商户名称|商家名称|店铺名称|门店名称|收款商户)[：:]?\s*(.*)$""")
     // 价格区间、数量级、订阅标价与券面值和本笔实付不是同一个概念。
     private val priceOrCoupon = Regex(
-        """(?:[¥￥]?\s*$NUM\s*元?\s*(?:万|亿|千|角|分(?:钱|钟)?|起|以上|以下|%|％|[/／](?:月|年|季|天|日|周|次|人)|优惠券|代金券|抵用券))|""" +
+        """(?:[¥￥]?\s*$NUM\s*元?\s*(?:万|亿|千|角|分(?:钱|钟)?|起|以上|以下|左右|[%％‰?？*＊·□口〇×◯]|[/／](?:月|年|季|天|日|周|次|人|期|笔|件|小时)|优惠券|代金券|抵用券|满减券|现金券))|""" +
+            // 拒绝范围、缺位和错误分组，不能把“1 2.34元”截成 2.34 或把“¥1.2O”截成 1.2。
+            """(?:[¥￥]\s*$NUM\s*元?\s*[-—–−~～至到]\s*[¥￥]?\s*\d|$NUM\s*[-—–−~～至到]\s*[¥￥]?\s*$NUM\s*元)|""" +
+            """(?:[¥￥]\s*[+−-]?\s*$NUM[ \t]+\d|\d[ \t]+$NUM\s*元)|""" +
             """(?:每满|满|最高|最低)\s*[¥￥]?\s*$NUM\s*元?(?:可用|可减|减|立减|返|送|赠|享|起)"""
     )
     private val amountSign = Regex("""(?<!\d)([+−-])\s*[¥￥]?\s*\d""")
@@ -600,6 +693,8 @@ object PaymentParser {
                             refund: Boolean = false): List<Amount>? {
         val candidates = mutableListOf<Amount>()
         var excludedValue = false
+        // 组合支付时，一张卡的扣款只是分项，不能充当整单金额。
+        val splitTender = !refund && (lines.any { it == "组合支付" } || lines.count { fundingPart.containsMatchIn(it) } > 1)
         val shopFields = mutableMapOf<String, String>()
         var severalShops = false
         for ((i, line) in lines.withIndex()) {
@@ -616,22 +711,24 @@ object PaymentParser {
                 if (money.containsMatchIn(line) || bare.matches(line)) excludedValue = true
                 continue
             }
+            if (freeTextField.containsMatchIn(line) || freeTextField.matches(prev)) continue
             if (descriptive.containsMatchIn(line) && !paid.containsMatchIn(line) && !refundCash.containsMatchIn(line)) continue
             if (descriptive.containsMatchIn(prev) && prev.none(Char::isDigit) &&
                 prev.endsWith("金额") && amountPrefix.containsMatchIn(line)) continue
             val tag = if (refund) refundCash.find(line) ?: netIn.find(line) ?: refundLabel.find(line) ?: incomingLabel.find(line)
                       else label.find(line)
             if (refund) {
-                if (voucherRefund.containsMatchIn(line) || tag == null && refundOriginal.containsMatchIn(line)) continue
+                if (priorCash.containsMatchIn(line) || voucherRefund.containsMatchIn(line) ||
+                    tag == null && refundOriginal.containsMatchIn(line)) continue
                 if (tag == null && prev.none(Char::isDigit) &&
-                    (voucherRefund.containsMatchIn(prev) || refundOriginal.containsMatchIn(prev))) continue
+                    (priorCash.containsMatchIn(prev) || voucherRefund.containsMatchIn(prev) || refundOriginal.containsMatchIn(prev))) continue
             }
             val separate = followsLabel(prev, line)
             val labelled = tag != null || separate
             val field = if (tag != null) line else prev
             val net = labelled && (netIn.containsMatchIn(field) || refund && refundCash.containsMatchIn(field))
             val actual = net || !refund && labelled && paid.containsMatchIn(field)
-            if (groupOnly && !actual) continue
+            if ((groupOnly || splitTender) && !actual) continue
             val signedDetail = detail && (minusValue.containsMatchIn(line) || plusValue.matches(line))
             if (!labelled && !signedDetail && i - index !in -4..5) continue
             if (!labelled && promo.containsMatchIn(prev) && prev.none { it.isDigit() }) continue
